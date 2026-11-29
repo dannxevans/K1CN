@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""K1C -> ntfy notifier.
+
+Listens to the Creality K1C's built-in local WebSocket (port 9999, no root needed)
+and sends a phone notification through ntfy when a print pauses, finishes,
+stops, hits an error or runs out of filament.
+
+Settings come from environment variables (see docker-compose.yml).
+"""
+import asyncio
+import json
+import logging
+import math
+import os
+import time
+import urllib.request
+
+import websockets
+
+PRINTER_HOST = os.environ["PRINTER_HOST"]
+NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+NTFY_TOPIC = os.environ["NTFY_TOPIC"]
+PRINTER_NAME = os.environ.get("PRINTER_NAME", "K1C")
+NOTIFY_ON = {s.strip() for s in os.environ.get(
+    "NOTIFY_ON", "paused,runout,error,completed,stopped").split(",") if s.strip()}
+SEND_STARTUP = os.environ.get("SEND_STARTUP", "1") == "1"
+LOG_FRAMES = os.environ.get("LOG_FRAMES", "0") == "1"
+
+WS_URL = f"ws://{PRINTER_HOST}:9999"
+POLL_SECS = 10          # ask the printer for a full status this often
+STALE_SECS = 45         # reconnect if nothing arrives for this long
+WATCH_KEYS = ("state", "printProgress", "dProgress", "layer", "TotalLayer",
+              "printLeftTime", "materialDetector1", "materialStatus", "err", "printFileName")
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("k1c-notify")
+
+
+# ---------------------------------------------------------------- ntfy -----
+def _post(title, message, priority, tags):
+    req = urllib.request.Request(
+        f"{NTFY_SERVER}/{NTFY_TOPIC}",
+        data=message.encode("utf-8"),
+        headers={"Title": title, "Priority": str(priority), "Tags": tags},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        r.read()
+
+
+async def notify(title, message, priority=3, tags=""):
+    log.info("notify [%s] %s: %s", priority, title, message)
+    for attempt in range(3):
+        try:
+            await asyncio.to_thread(_post, title, message, priority, tags)
+            return
+        except Exception as exc:  # network blip: retry a couple of times
+            log.warning("ntfy send failed (%s), attempt %d", exc, attempt + 1)
+            await asyncio.sleep(5 * (attempt + 1))
+
+
+# --------------------------------------------------------- state logic -----
+def num(v):
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def error_code(d):
+    err = d.get("err")
+    code = err.get("errcode", 0) if isinstance(err, dict) else err
+    return num(code) or 0
+
+
+def job_state(d):
+    """Printer status from the K1C's telemetry.
+
+    state: 1 printing, 5 paused, 4 stopped, 2 finished; 0/7/9 are brief
+    in-between states at the start or end of a job.
+    """
+    if error_code(d):
+        return "error"
+    state = num(d.get("state"))
+    if not d.get("printFileName"):
+        return "idle"
+    progress = num(d.get("printProgress"))
+    if progress is None:
+        progress = num(d.get("dProgress"))
+    left = num(d.get("printLeftTime"))
+    # The K1C shows 100 % with a little time still left before it really ends
+    still_running = state in (1, 5) and left is not None and left > 0
+    if progress is not None and progress >= 100 and not still_running:
+        return "completed"
+    if state == 5:
+        return "paused"
+    if state == 4:
+        return "stopped"
+    if state == 1:
+        return "printing"
+    if state in (0, 7, 9):
+        return "processing"
+    return "idle"
+
+
+def runout(d):
+    return num(d.get("materialDetector1")) == 1
+
+
+def job_name(d):
+    name = (d.get("printFileName") or "").rsplit("/", 1)[-1]
+    for ext in (".gcode", ".3mf"):
+        if name.lower().endswith(ext):
+            name = name[: -len(ext)]
+    return name or "print"
+
+
+def layer_text(d):
+    layer, total = num(d.get("layer")), num(d.get("TotalLayer"))
+    if layer and total:
+        return f"layer {int(layer)} of {int(total)}"
+    return ""
+
+
+def minutes_left(d):
+    left = num(d.get("printLeftTime"))
+    if left and left > 0:
+        h, m = divmod(int(left // 60), 60)
+        return f"{h} h {m} min left" if h else f"{m} min left"
+    return ""
+
+
+class Watcher:
+    def __init__(self):
+        self.data = {}
+        self.last = None          # last job state we acted on
+        self.runout_sent = False
+        self.err_sent = 0
+
+    async def handle(self, frame):
+        before = {k: self.data.get(k) for k in WATCH_KEYS}
+        self.data.update(frame)
+        d = self.data
+        if LOG_FRAMES:
+            changed = {k: d.get(k) for k in WATCH_KEYS if d.get(k) != before[k]}
+            if changed:
+                log.info("frame %s", json.dumps(changed, default=str))
+
+        now = job_state(d)
+        if self.last is None:          # first status after (re)connecting: baseline only
+            self.last = now
+            self.runout_sent = runout(d)
+            self.err_sent = error_code(d)
+            log.info("printer status: %s (%s)", now, job_name(d) if d.get("printFileName") else "no job")
+            return
+
+        name, layer, left = job_name(d), layer_text(d), minutes_left(d)
+
+        # Filament runout (sensor), sent once per runout
+        if runout(d) and not self.runout_sent:
+            self.runout_sent = True
+            if "runout" in NOTIFY_ON:
+                await notify(f"{PRINTER_NAME}: filament ran out",
+                             f"{name} paused at {layer or 'current layer'}. Load filament and resume.",
+                             5, "warning")
+        elif not runout(d):
+            self.runout_sent = False
+
+        # Printer error, sent once per error code
+        code = error_code(d)
+        if code and code != self.err_sent:
+            self.err_sent = code
+            if "error" in NOTIFY_ON:
+                await notify(f"{PRINTER_NAME}: error {int(code)}",
+                             f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
+                             5, "rotating_light")
+        elif not code:
+            self.err_sent = 0
+
+        if now == self.last:
+            return
+        prev, self.last = self.last, now
+        log.info("status %s -> %s", prev, now)
+
+        if now == "paused" and "paused" in NOTIFY_ON and not runout(d):
+            await notify(f"{PRINTER_NAME} paused: swap filament",
+                         f"{name} paused at {layer or 'the colour change'}. "
+                         f"Swap filament on the printer screen, then resume.",
+                         5, "pause_button,art")
+        elif now == "printing" and prev == "paused" and "resumed" in NOTIFY_ON:
+            await notify(f"{PRINTER_NAME} resumed", f"{name} {left}".strip(), 2, "arrow_forward")
+        elif now == "printing" and prev in ("idle", "processing", "completed", "stopped") and "started" in NOTIFY_ON:
+            await notify(f"{PRINTER_NAME} started", f"{name} {left}".strip(), 2, "printer")
+        elif now == "completed" and "completed" in NOTIFY_ON:
+            await notify(f"{PRINTER_NAME}: print finished", f"{name} is done.", 3, "white_check_mark")
+        elif now == "stopped" and prev in ("printing", "paused") and "stopped" in NOTIFY_ON:
+            await notify(f"{PRINTER_NAME}: print stopped", f"{name} was stopped at {layer or 'an unknown layer'}.",
+                         4, "stop_sign")
+
+
+# ---------------------------------------------------------- WebSocket -----
+async def run_once(w):
+    async with websockets.connect(WS_URL, subprotocols=["wsslicer"], ping_interval=None,
+                                  max_size=8 * 1024 * 1024, open_timeout=10) as ws:
+        log.info("connected to %s", WS_URL)
+        last_rx = time.monotonic()
+
+        async def poll():
+            while True:
+                try:
+                    await ws.send(json.dumps({"method": "get", "params": {"ReqPrinterPara": 1}}))
+                except Exception:
+                    return
+                await asyncio.sleep(POLL_SECS)
+                if time.monotonic() - last_rx > STALE_SECS:
+                    log.warning("no data for %ds, reconnecting", STALE_SECS)
+                    await ws.close()
+                    return
+
+        poller = asyncio.create_task(poll())
+        try:
+            async for raw in ws:
+                last_rx = time.monotonic()
+                text = raw.decode("utf-8", "ignore") if isinstance(raw, (bytes, bytearray)) else raw
+                if text == "ok":
+                    continue
+                try:
+                    payload = json.loads(text)
+                except ValueError:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                if payload.get("ModeCode") == "heart_beat":
+                    await ws.send("ok")          # the printer expects a plain "ok" back
+                    continue
+                await w.handle(payload)
+        finally:
+            poller.cancel()
+
+
+async def main():
+    log.info("watching %s, notifying ntfy topic %s for: %s",
+             PRINTER_HOST, NTFY_TOPIC, ", ".join(sorted(NOTIFY_ON)))
+    if SEND_STARTUP:
+        await notify(f"{PRINTER_NAME} notifier running",
+                     "You'll get an alert here when a print pauses, finishes or has a problem.", 2, "printer")
+    w = Watcher()
+    backoff = 5
+    while True:
+        try:
+            await run_once(w)
+            backoff = 5
+        except Exception as exc:
+            # Printer off or asleep: keep retrying quietly, up to once a minute
+            log.info("printer not reachable (%s); retrying in %ds", exc.__class__.__name__, backoff)
+        w.last = None   # re-baseline after reconnecting so nothing fires twice
+        await asyncio.sleep(backoff)
+        backoff = min(backoff * 2, 60)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

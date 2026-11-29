@@ -1,0 +1,18 @@
+services:
+  k1c-notify:
+    image: ghcr.io/dannxevans/k1cn:latest
+    build: .
+    container_name: k1c-notify
+    restart: unless-stopped
+    environment:
+      PRINTER_HOST: ${PRINTER_HOST}
+      PRINTER_NAME: ${PRINTER_NAME:-K1C}
+      NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
+      NTFY_TOPIC: ${NTFY_TOPIC}
+      NOTIFY_ON: ${NOTIFY_ON:-paused,runout,error,completed,stopped}
+      SEND_STARTUP: ${SEND_STARTUP:-1}
+      LOG_FRAMES: ${LOG_FRAMES:-0}
+    logging:
+      options:
+        max-size: "1m"
+        max-file: "2"
