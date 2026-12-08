@@ -172,6 +172,25 @@ class Devices:
 
 
 # ------------------------------------------------------------------ push -----
+def seconds_left(d):
+    """Time left. The K1C's own printLeftTime comes from the slicer's estimate and ignores the speed setting (at
+    125 % it said 62 min with 37 to go), so once a print is under way this leans on the pace so far, fully from
+    a quarter of the way through. TDX works it out the same way (PrinterStatus.estimateLeft)."""
+    printer = num(d.get("printLeftTime"))
+    progress = num(d.get("printProgress"))
+    if progress is None:
+        progress = num(d.get("dProgress"))
+    printing = num(d.get("printJobTime"))
+    if progress is None or printing is None or not 2 < progress < 100 or printing < 600:
+        return printer
+    p = progress / 100
+    pace = printing * (1 - p) / p
+    if not printer or printer <= 0:
+        return pace
+    trust = min(p / 0.25, 1)
+    return trust * pace + (1 - trust) * printer
+
+
 def content_state(d, job):
     """The Live Activity's ContentState, with the same fields and rounding as TDX's PrintActivityAttributes."""
     progress = num(d.get("printProgress"))
@@ -187,7 +206,7 @@ def content_state(d, job):
     started = num(d.get("printStartTime"))
     if started and started > 0:
         state["startedAt"] = started
-    left = num(d.get("printLeftTime"))
+    left = seconds_left(d)
     if job == "printing" and left and left > 0:
         state["endsAt"] = round((time.time() + left) / 60) * 60
     if job == "paused" and left and left > 0:

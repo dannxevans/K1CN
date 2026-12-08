@@ -135,8 +135,29 @@ def layer_text(d):
     return ""
 
 
+MOONRAKER_STATUS = {"completed": "completed", "cancelled": "stopped", "error": "error",
+                    "klippy_shutdown": "error", "klippy_disconnect": "error", "interrupted": "error"}
+
+
+def last_job_status():
+    """How the printer's newest job ended, from Moonraker's history, if it ended in the last 10 minutes.
+
+    The K1C can clear the file from its status the moment a print ends, so the notifier may never see the
+    finished state itself; this tells a finished print from a stopped one when that happens."""
+    url = f"http://{PRINTER_HOST}:7125/server/history/list?limit=1&order=desc"
+    try:
+        with urllib.request.urlopen(url, timeout=8) as r:
+            jobs = json.load(r).get("result", {}).get("jobs") or []
+    except Exception as exc:
+        log.warning("couldn't read the print history (%s)", exc)
+        return None
+    if not jobs or not jobs[0].get("end_time") or time.time() - jobs[0]["end_time"] > 600:
+        return None
+    return MOONRAKER_STATUS.get(jobs[0].get("status"))
+
+
 def minutes_left(d):
-    left = num(d.get("printLeftTime"))
+    left = apple.seconds_left(d)
     if left and left > 0:
         h, m = divmod(int(left // 60), 60)
         return f"{h} h {m} min left" if h else f"{m} min left"
@@ -149,6 +170,7 @@ class Watcher:
         self.last = None          # last job state we acted on
         self.runout_sent = False
         self.err_sent = 0
+        self.job = {}             # the print in progress as last seen, for when it leaves the status
 
     async def handle(self, frame):
         before = {k: self.data.get(k) for k in WATCH_KEYS}
@@ -160,6 +182,17 @@ class Watcher:
                 log.info("frame %s", json.dumps(changed, default=str))
 
         now = job_state(d)
+        if now in ("printing", "paused", "processing") and d.get("printFileName"):
+            self.job = dict(d)
+        elif now == "idle" and self.last in ("printing", "paused", "processing") and self.job:
+            # The file went with no finished or stopped state in between: ask the history how it ended
+            ended = await asyncio.to_thread(last_job_status)
+            log.info("the print left the printer's status; its history says %s", ended)
+            if ended:
+                now, d = ended, dict(self.job)
+                if ended == "completed":
+                    d["printProgress"] = 100
+            self.job = {}
         if PUSH:
             await PUSH.activity(d, now, job_name(d))
         if self.last is None:          # first status after (re)connecting: baseline only
