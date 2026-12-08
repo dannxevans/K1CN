@@ -26,7 +26,7 @@ HOSTS = {"production": "https://api.push.apple.com", "sandbox": "https://api.san
 TOKEN = re.compile(r"^[0-9a-f]{32,400}$")
 # Apple's answers that mean the token will never work again
 GONE = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "ExpiredToken"}
-UPDATE_SECS = 300          # routine Live Activity updates at most this often
+UPDATE_SECS = 60           # routine Live Activity updates at most this often (it shows minutes left)
 ACTIVE = ("printing", "preparing", "paused")
 FINISHED = ("completed", "stopped", "error")
 
@@ -190,6 +190,8 @@ def content_state(d, job):
     left = num(d.get("printLeftTime"))
     if job == "printing" and left and left > 0:
         state["endsAt"] = round((time.time() + left) / 60) * 60
+    if job == "paused" and left and left > 0:
+        state["secondsLeft"] = round(left / 60) * 60
     if num(d.get("materialDetector1")) == 1:
         state["message"] = "The filament has run out"
     elif job == "error":

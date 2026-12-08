@@ -86,7 +86,7 @@ change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up aga
 ## Live Activity
 When a print starts, every iPhone with TDX registered gets a Live Activity
 showing progress, layer and finish time. It updates on any status change
-(pause, runout, error) straight away and otherwise every 5 minutes, and ends
+(pause, runout, error) straight away and otherwise every minute, and ends
 when the print finishes, stops or fails. Needs iOS 17.2 or later.
 
 ## Building locally instead
