@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""K1C -> ntfy notifier.
+"""K1C notifier: ntfy and the TDX app.
 
 Listens to the Creality K1C's built-in local WebSocket (port 9999, no root needed)
-and sends a phone notification through ntfy when a print pauses, finishes,
-stops, hits an error or runs out of filament.
+and sends a phone notification when a print pauses, finishes, stops, hits an error
+or runs out of filament: through ntfy, and through Apple push to iPhones that
+registered in TDX, which also get the print as a Live Activity.
 
 Settings come from environment variables (see docker-compose.yml).
 """
@@ -17,14 +18,18 @@ import urllib.request
 
 import websockets
 
+import push as apple
+import server
+
 PRINTER_HOST = os.environ["PRINTER_HOST"]
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
-NTFY_TOPIC = os.environ["NTFY_TOPIC"]
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()     # optional now that TDX gets alerts
 PRINTER_NAME = os.environ.get("PRINTER_NAME", "K1C")
 NOTIFY_ON = {s.strip() for s in os.environ.get(
     "NOTIFY_ON", "paused,runout,error,completed,stopped").split(",") if s.strip()}
 SEND_STARTUP = os.environ.get("SEND_STARTUP", "1") == "1"
 LOG_FRAMES = os.environ.get("LOG_FRAMES", "0") == "1"
+LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8099"))
 
 WS_URL = f"ws://{PRINTER_HOST}:9999"
 POLL_SECS = 10          # ask the printer for a full status this often
@@ -48,8 +53,15 @@ def _post(title, message, priority, tags):
         r.read()
 
 
-async def notify(title, message, priority=3, tags=""):
+PUSH = None   # Apple push to TDX, set up in main()
+
+
+async def notify(title, message, priority=3, tags="", ntfy_only=False):
     log.info("notify [%s] %s: %s", priority, title, message)
+    if PUSH and not ntfy_only:
+        await PUSH.alert(title, message, priority)
+    if not NTFY_TOPIC:
+        return
     for attempt in range(3):
         try:
             await asyncio.to_thread(_post, title, message, priority, tags)
@@ -148,6 +160,8 @@ class Watcher:
                 log.info("frame %s", json.dumps(changed, default=str))
 
         now = job_state(d)
+        if PUSH:
+            await PUSH.activity(d, now, job_name(d))
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
             self.runout_sent = runout(d)
@@ -240,11 +254,16 @@ async def run_once(w):
 
 
 async def main():
-    log.info("watching %s, notifying ntfy topic %s for: %s",
-             PRINTER_HOST, NTFY_TOPIC, ", ".join(sorted(NOTIFY_ON)))
+    global PUSH
+    log.info("watching %s, notifying %s for: %s", PRINTER_HOST,
+             f"ntfy topic {NTFY_TOPIC}" if NTFY_TOPIC else "TDX only (no ntfy topic)", ", ".join(sorted(NOTIFY_ON)))
+    PUSH = apple.Push(apple.APNs.from_env(), apple.Devices(), PRINTER_NAME)
+    await server.serve(PUSH, PRINTER_NAME, LISTEN_PORT)
     if SEND_STARTUP:
+        # ntfy only: TDX has its own test button, and a restart shouldn't buzz every iPhone
         await notify(f"{PRINTER_NAME} notifier running",
-                     "You'll get an alert here when a print pauses, finishes or has a problem.", 2, "printer")
+                     "You'll get an alert here when a print pauses, finishes or has a problem.", 2, "printer",
+                     ntfy_only=True)
     w = Watcher()
     backoff = 5
     while True:

@@ -4,14 +4,21 @@ services:
     build: .
     container_name: k1c-notify
     restart: unless-stopped
+    ports:
+      - "8099:8099"            # TDX registers iPhones here
+    volumes:
+      - ${DATA_PATH:-./data}:/data   # devices.json and the Apple AuthKey_XXXXXXXXXX.p8
     environment:
       PRINTER_HOST: ${PRINTER_HOST}
       PRINTER_NAME: ${PRINTER_NAME:-K1C}
       NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
-      NTFY_TOPIC: ${NTFY_TOPIC}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
       NOTIFY_ON: ${NOTIFY_ON:-paused,runout,error,completed,stopped}
       SEND_STARTUP: ${SEND_STARTUP:-1}
       LOG_FRAMES: ${LOG_FRAMES:-0}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-uk.redwhitesky.tdx}
     logging:
       options:
         max-size: "1m"
