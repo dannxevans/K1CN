@@ -4,6 +4,9 @@ POST /register    {device_token, environment, bundle_id, name, live_activity_sta
 POST /unregister  {device_token}
 POST /test        {device_token, ...}  sends this iPhone a test alert
 GET  /health
+GET  /rules         the running print's layer rules        } only for an iPhone registered here,
+POST /rules         {file, kind, layer, until?, percent?}  } named by its push token in the
+POST /rules/remove  {id}                                   } X-TDX-Device header
 Errors come back as {"error": "..."} so TDX can show them.
 """
 import json
@@ -28,8 +31,41 @@ async def _body(request):
     return body
 
 
-def make_app(push, printer_name):
+def make_app(push, printer_name, watcher=None):
     devices = push.devices
+
+    def registered(request):
+        """Layer rules can pause the print, so only an iPhone that registered for alerts may set them."""
+        token = request.headers.get("X-TDX-Device", "").lower()
+        if not token or token not in devices.all:
+            raise web.HTTPForbidden(text=json.dumps({"error": "This iPhone isn't registered with the notifier: "
+                                                              "turn printer alerts on in TDX."}),
+                                    content_type="application/json")
+        if watcher is None:
+            raise web.HTTPServiceUnavailable(text=json.dumps({"error": "Layer rules aren't running."}),
+                                             content_type="application/json")
+
+    async def rules(request):
+        registered(request)
+        d, job = watcher.status()
+        return web.json_response(watcher.rules.listing(d, job))
+
+    async def add_rule(request):
+        registered(request)
+        body = await _body(request)
+        d, job = watcher.status()
+        try:
+            watcher.rules.add(body, d, job)
+        except ValueError as exc:
+            return _error(400, str(exc))
+        return web.json_response(watcher.rules.listing(d, job))
+
+    async def remove_rule(request):
+        registered(request)
+        body = await _body(request)
+        watcher.rules.remove(str(body.get("id", "")))
+        d, job = watcher.status()
+        return web.json_response(watcher.rules.listing(d, job))
 
     async def register(request):
         body = await _body(request)
@@ -62,16 +98,18 @@ def make_app(push, printer_name):
         return web.json_response({"ok": True})
 
     async def health(request):
-        return web.json_response({"ok": True, "apple_push": bool(push.apns), "iphones": len(devices.all)})
+        return web.json_response({"ok": True, "apple_push": bool(push.apns), "iphones": len(devices.all),
+                                  "layer_rules": watcher is not None})
 
     app = web.Application(client_max_size=64 * 1024)
     app.add_routes([web.post("/register", register), web.post("/unregister", unregister),
-                    web.post("/test", test), web.get("/health", health)])
+                    web.post("/test", test), web.get("/health", health),
+                    web.get("/rules", rules), web.post("/rules", add_rule), web.post("/rules/remove", remove_rule)])
     return app
 
 
-async def serve(push, printer_name, port):
-    runner = web.AppRunner(make_app(push, printer_name), access_log=None)
+async def serve(push, printer_name, port, watcher=None):
+    runner = web.AppRunner(make_app(push, printer_name, watcher), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", port).start()
     log.info("listening for TDX on port %d", port)

@@ -19,6 +19,7 @@ import urllib.request
 import websockets
 
 import push as apple
+import rules as layer_rules
 import server
 
 PRINTER_HOST = os.environ["PRINTER_HOST"]
@@ -171,6 +172,17 @@ class Watcher:
         self.runout_sent = False
         self.err_sent = 0
         self.job = {}             # the print in progress as last seen, for when it leaves the status
+        self.rules = layer_rules.Rules()
+        self.ws = None            # the printer connection, for the layer rules' commands
+
+    async def send(self, params):
+        """One of the printer's `set` commands, the same ones TDX sends."""
+        if not self.ws:
+            raise ConnectionError("not connected to the printer")
+        await self.ws.send(json.dumps({"method": "set", "params": params}))
+
+    def status(self):
+        return self.data, job_state(self.data)
 
     async def handle(self, frame):
         before = {k: self.data.get(k) for k in WATCH_KEYS}
@@ -195,6 +207,7 @@ class Watcher:
             self.job = {}
         if PUSH:
             await PUSH.activity(d, now, job_name(d))
+        await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
             self.runout_sent = runout(d)
@@ -230,7 +243,12 @@ class Watcher:
         prev, self.last = self.last, now
         log.info("status %s -> %s", prev, now)
 
-        if now == "paused" and "paused" in NOTIFY_ON and not runout(d):
+        ruled = self.rules.pause_was_ours() if now == "paused" else None
+        if ruled and not runout(d):
+            await notify(f"{PRINTER_NAME} paused at layer {ruled}",
+                         f"{name} paused at layer {ruled}, as you asked. Resume on the printer or in TDX.",
+                         5, "pause_button")
+        elif now == "paused" and "paused" in NOTIFY_ON and not runout(d):
             await notify(f"{PRINTER_NAME} paused: swap filament",
                          f"{name} paused at {layer or 'the colour change'}. "
                          f"Swap filament on the printer screen, then resume.",
@@ -251,6 +269,7 @@ async def run_once(w):
     async with websockets.connect(WS_URL, subprotocols=["wsslicer"], ping_interval=None,
                                   max_size=8 * 1024 * 1024, open_timeout=10) as ws:
         log.info("connected to %s", WS_URL)
+        w.ws = ws
         last_rx = time.monotonic()
 
         async def poll():
@@ -284,6 +303,7 @@ async def run_once(w):
                 await w.handle(payload)
         finally:
             poller.cancel()
+            w.ws = None
 
 
 async def main():
@@ -291,13 +311,13 @@ async def main():
     log.info("watching %s, notifying %s for: %s", PRINTER_HOST,
              f"ntfy topic {NTFY_TOPIC}" if NTFY_TOPIC else "TDX only (no ntfy topic)", ", ".join(sorted(NOTIFY_ON)))
     PUSH = apple.Push(apple.APNs.from_env(), apple.Devices(), PRINTER_NAME)
-    await server.serve(PUSH, PRINTER_NAME, LISTEN_PORT)
+    w = Watcher()
+    await server.serve(PUSH, PRINTER_NAME, LISTEN_PORT, w)
     if SEND_STARTUP:
         # ntfy only: TDX has its own test button, and a restart shouldn't buzz every iPhone
         await notify(f"{PRINTER_NAME} notifier running",
                      "You'll get an alert here when a print pauses, finishes or has a problem.", 2, "printer",
                      ntfy_only=True)
-    w = Watcher()
     backoff = 5
     while True:
         try:

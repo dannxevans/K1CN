@@ -89,6 +89,30 @@ showing progress, layer and finish time. It updates on any status change
 (pause, runout, error) straight away and otherwise every minute, and ends
 when the print finishes, stops or fails. Needs iOS 17.2 or later.
 
+## Layer rules
+While a print runs, TDX's Printer page can set rules for it, which the notifier
+carries out, so they work with TDX closed:
+- **Alert** at a layer: a push to every registered iPhone when that layer starts.
+- **Pause** at a layer: pauses the print a second or two after that layer
+  starts, and sends an alert. Resume from the printer or TDX.
+- **Speed** for a run of layers: sets the print speed (30 % up) at the first
+  layer and puts the old speed back after the last.
+
+Rules belong to the print that's running. They're kept in `rules.json` in the
+data folder, so they survive a restart, and are cleared when the print ends or
+another file starts. TDX reaches them at `GET /rules`, `POST /rules` and
+`POST /rules/remove`, signed with a registered device's push token.
+
+### Trying them without the printer
+`tools/fake_printer.py` pretends to be the K1C's websocket on port 9999 and runs
+a fake print (it obeys pause, resume and speed):
+```bash
+python tools/fake_printer.py --layers 60 --secs 20
+DATA_DIR=./data PRINTER_HOST=127.0.0.1 python notifier.py
+```
+Point TDX at `127.0.0.1` for the printer and `127.0.0.1:8099` for the notifier.
+Tests: `pip install pytest websockets`, then `python -m pytest -q`.
+
 ## Building locally instead
 ```bash
 cp .env.example .env   # then edit it
