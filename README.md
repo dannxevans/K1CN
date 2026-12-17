@@ -82,12 +82,32 @@ change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up aga
 | `APNS_KEY_FILE` | Path of the `.p8` if it isn't in the data folder |
 | `APNS_TOPIC` | TDX's bundle ID, `uk.redwhitesky.tdx` |
 | `LISTEN_PORT` | Port TDX talks to, `8099` |
+| `AI_WATCH` | `1` reads Creality AI's log while printing for early warnings; `0` turns that off |
+| `AI_WARN_AT` | Creality AI's score (0 to 1) for the first early warning, `0.40` |
+| `AI_SURE_AT` | Its score for the second, `0.65` |
 
 ## Live Activity
 When a print starts, every iPhone with TDX registered gets a Live Activity
 showing progress, layer and finish time. It updates on any status change
 (pause, runout, error) straight away and otherwise every minute, and ends
 when the print finishes, stops or fails. Needs iOS 17.2 or later.
+
+## Creality AI
+With Creality AI's spaghetti and first-layer checks on, the printer pauses a
+print it thinks has failed (codes 101, 103 and 104) and warns without pausing
+for others (500 and up). These aren't printer errors: the alert says what the
+AI saw and asks you to check the camera in TDX, then Resume or Stop. They come
+under `paused` (the pauses) and `error` (the warnings) in `NOTIFY_ON`.
+
+The AI only pauses when it's about 80 % sure, but it starts suspecting a failing
+print well before that. While a print runs, the notifier reads the new lines of
+the AI's own log (`solusp.log`, through Moonraker on port 7125) once a minute
+and sends at most two early warnings a print: one at the first suspicion of
+40 % or more, or two smaller ones within ten minutes, and one when it reaches
+65 %. A lone low score is ignored, as successful prints have those.
+
+To try it without a printer: `python tools/fake_printer.py`, then
+`python tools/run_local.py <simulator UDID>`, and open http://127.0.0.1:7125/.
 
 ## Layer rules
 While a print runs, TDX's Printer page can set rules for it, which the notifier

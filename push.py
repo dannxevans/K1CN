@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
+import ai
+
 log = logging.getLogger("k1c-notify")
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
@@ -211,12 +213,14 @@ def content_state(d, job):
         state["endsAt"] = round((time.time() + left) / 60) * 60
     if job == "paused" and left and left > 0:
         state["secondsLeft"] = round(left / 60) * 60
+    err = d.get("err")
+    code = int(num(err.get("errcode") if isinstance(err, dict) else err) or 0)
     if num(d.get("materialDetector1")) == 1:
         state["message"] = "The filament has run out"
+    elif ai.short(code):
+        state["message"] = ai.short(code)
     elif job == "error":
-        err = d.get("err")
-        code = num(err.get("errcode") if isinstance(err, dict) else err) or 0
-        state["message"] = f"Error {int(code)}"
+        state["message"] = f"Error {code}"
     return state
 
 
