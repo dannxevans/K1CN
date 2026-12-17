@@ -19,6 +19,9 @@ services:
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TOPIC: ${APNS_TOPIC:-uk.redwhitesky.tdx}
+      AI_WATCH: ${AI_WATCH:-1}
+      AI_WARN_AT: ${AI_WARN_AT:-0.40}
+      AI_SURE_AT: ${AI_SURE_AT:-0.65}
     logging:
       options:
         max-size: "1m"
