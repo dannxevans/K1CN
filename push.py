@@ -29,6 +29,8 @@ TOKEN = re.compile(r"^[0-9a-f]{32,400}$")
 # Apple's answers that mean the token will never work again
 GONE = {"BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic", "ExpiredToken"}
 UPDATE_SECS = 60           # routine Live Activity updates at most this often (it shows minutes left)
+CATCH_UP_SECS = 180        # and one at high priority at least this often: iOS can hold low-priority ones for
+                           # many minutes while the iPhone is locked, leaving the Lock Screen layers behind
 ACTIVE = ("printing", "preparing", "paused")
 FINISHED = ("completed", "stopped", "error")
 
@@ -231,6 +233,7 @@ class Push:
         self.job_seen = 0          # when this notifier first saw that print
         self.ended = None          # the print whose Live Activity was last ended
         self.sent = {}             # activity token -> (content state, time) last sent
+        self.loud = {}             # activity token -> time of the last high-priority update
 
     async def _send(self, token, dev, payload, push_type="alert", priority=10):
         reason = await self.apns.send(token, dev["environment"], dev["topic"], payload, push_type, priority)
@@ -312,15 +315,19 @@ class Push:
         aps = {"timestamp": int(time.time()), "event": "update", "content-state": state}
         if state.get("endsAt"):
             aps["stale-date"] = int(state["endsAt"]) + 1800
-        reason = await self._send(activity, dev, {"aps": aps}, "liveactivity", 10 if urgent else 5)
+        loud = urgent or time.time() - self.loud.get(activity, 0) >= CATCH_UP_SECS
+        reason = await self._send(activity, dev, {"aps": aps}, "liveactivity", 10 if loud else 5)
         if reason in GONE:
             dev.pop("activity_token", None)
             self.devices.save()
         elif not reason:
             self.sent[activity] = (state, time.time())
+            if loud:
+                self.loud[activity] = time.time()
 
     async def _end(self, dev, activity, state):
         now = int(time.time())
         aps = {"timestamp": now, "event": "end", "content-state": state, "dismissal-date": now + 2 * 3600}
         await self._send(activity, dev, {"aps": aps}, "liveactivity", 10)
         self.sent.pop(activity, None)
+        self.loud.pop(activity, None)
