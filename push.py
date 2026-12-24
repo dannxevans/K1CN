@@ -195,8 +195,9 @@ def seconds_left(d):
     return trust * pace + (1 - trust) * printer
 
 
-def content_state(d, job):
-    """The Live Activity's ContentState, with the same fields and rounding as TDX's PrintActivityAttributes."""
+def content_state(d, job, swapping=False):
+    """The Live Activity's ContentState, with the same fields and rounding as TDX's PrintActivityAttributes.
+    `swapping`: the filament was taken out for a colour change, so an empty sensor isn't a runout."""
     progress = num(d.get("printProgress"))
     if progress is None:
         progress = num(d.get("dProgress"))
@@ -217,7 +218,7 @@ def content_state(d, job):
         state["secondsLeft"] = round(left / 60) * 60
     err = d.get("err")
     code = int(num(err.get("errcode") if isinstance(err, dict) else err) or 0)
-    if num(d.get("materialDetector1")) == 1:
+    if num(d.get("materialDetector1")) == 1 and not swapping:
         state["message"] = "The filament has run out"
     elif ai.short(code):
         state["message"] = ai.short(code)
@@ -260,7 +261,7 @@ class Push:
                 failed = reason
         return failed
 
-    async def activity(self, d, job, name):
+    async def activity(self, d, job, name, swapping=False):
         """Keeps every iPhone's Live Activity in step with the printer. Called with each status the printer sends."""
         if not self.apns or not self.devices.all:
             return
@@ -271,7 +272,7 @@ class Push:
                 self.job_key, self.job_seen, self.ended = key, time.time(), None
             # A token TDX registered since this print began belongs to its Live Activity
             since = started if 0 < started <= time.time() + 60 else self.job_seen
-            state = content_state(d, job)
+            state = content_state(d, job, swapping)
             for token, dev in list(self.devices.all.items()):
                 activity = dev.get("activity_token")
                 if activity and dev.get("activity_token_at", 0) >= since - 60:
@@ -280,7 +281,7 @@ class Push:
                     await self._start(token, dev, state, name, key)
         elif job in FINISHED and self.job_key and self.ended != self.job_key:
             self.ended = self.job_key
-            state = content_state(d, job)
+            state = content_state(d, job, swapping)
             since = self.job_seen
             started = num(d.get("printStartTime")) or 0
             if 0 < started <= time.time() + 60:

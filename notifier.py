@@ -132,6 +132,11 @@ def job_state(d):
     return "idle"
 
 
+# A print that runs out pauses within this many seconds of its sensor emptying. One that empties later than this into
+# a pause had its filament taken out, for a colour change.
+RUNOUT_PAUSE_SECS = 10
+
+
 def runout(d):
     return num(d.get("materialDetector1")) == 1
 
@@ -185,6 +190,9 @@ class Watcher:
         self.data = {}
         self.last = None          # last job state we acted on
         self.runout_sent = False
+        self.sensor_empty = None  # the filament sensor in the last status
+        self.paused_at = None     # when the pause the print is in began; 0 if it was already paused on connecting
+        self.swapping = False     # the filament was taken out while the print was paused
         self.err_sent = 0
         self.job = {}             # the print in progress as last seen, for when it leaves the status
         self.rules = layer_rules.Rules()
@@ -227,8 +235,9 @@ class Watcher:
                 if ended == "completed":
                     d["printProgress"] = 100
             self.job = {}
+        self.watch_swap(d, now)
         if PUSH:
-            await PUSH.activity(d, now, job_name(d))
+            await PUSH.activity(d, now, job_name(d), self.swapping)
         await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
         await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
         if self.last is None:          # first status after (re)connecting: baseline only
@@ -240,8 +249,8 @@ class Watcher:
 
         name, layer, left = job_name(d), layer_text(d), minutes_left(d)
 
-        # Filament runout (sensor), sent once per runout
-        if runout(d) and not self.runout_sent:
+        # Filament runout (sensor), sent once per runout; not for filament taken out during a pause
+        if runout(d) and not self.runout_sent and not self.swapping:
             self.runout_sent = True
             await self.alert("runout", f"{PRINTER_NAME}: filament ran out",
                              f"{name} paused at {layer or 'current layer'}. Load filament and resume.", 5, "warning")
@@ -284,6 +293,19 @@ class Watcher:
         elif now == "stopped" and prev in ("printing", "paused"):
             await self.alert("stopped", f"{PRINTER_NAME}: print stopped",
                              f"{name} was stopped at {layer or 'an unknown layer'}.", 4, "stop_sign")
+
+    def watch_swap(self, d, now):
+        """Works out whether an empty sensor is a colour change rather than a runout."""
+        was_empty, self.sensor_empty = self.sensor_empty, runout(d)
+        if now != "paused":
+            self.paused_at, self.swapping = None, False
+            return
+        if self.paused_at is None:
+            self.paused_at = 0 if self.last is None else time.monotonic()
+        if not self.sensor_empty:
+            self.swapping = False
+        elif was_empty is False and (not self.paused_at or time.monotonic() - self.paused_at > RUNOUT_PAUSE_SECS):
+            self.swapping = True
 
     async def ai_code(self, code, name, layer):
         """An alert for one of Creality AI's codes in the status."""
