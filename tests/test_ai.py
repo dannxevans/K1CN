@@ -88,39 +88,52 @@ async def test_a_colour_change_pause_still_says_swap_filament(monkeypatch, tmp_p
 
 
 # ------------------------------------------------------- early warning -----
-def test_the_failed_print_warns_at_its_first_suspicion_then_once_more():
+def test_the_failed_print_warns_well_before_the_pause():
     w = ai.Warnings()
     alerts = [(i, w.check("job", [s], now=i * 40)) for i, s in enumerate(FAILED)]
     alerts = [(i, a) for i, a in alerts if a]
-    assert alerts == [(0, (1, 0.44)), (9, (2, 0.66))]       # 05:25 and about 05:31
+    assert alerts == [(9, (2, 0.66))]       # about 05:31; it paused at 05:45
 
 
-def test_a_lone_low_score_is_left_alone():
-    # The successful prints before it had one stray suspicion each, hours apart
+def test_low_scores_are_left_alone_however_many():
     w = ai.Warnings()
-    assert w.check("job", [0.29], now=0) is None
-    assert w.check("job", [0.26], now=3 * 3600) is None
+    assert w.check("job", [0.30, 0.33], now=0) is None
+    assert w.check("job", [0.59, 0.44, 0.52], now=60) is None
 
 
-def test_two_low_scores_close_together_warn():
+def test_a_lone_high_score_is_left_alone():
     w = ai.Warnings()
-    assert w.check("job", [0.30], now=0) is None
-    assert w.check("job", [0.33], now=80) == (1, 0.33)
+    assert w.check("job", [0.80], now=0) is None
+    assert w.check("job", [0.62], now=600) is None          # ten minutes on, the first no longer counts
+
+
+def test_two_high_scores_within_ten_minutes_warn_then_a_surer_one():
+    w = ai.Warnings()
+    assert w.check("job", [0.60], now=0) is None
+    assert w.check("job", [0.45], now=60) is None
+    assert w.check("job", [0.62], now=590) == (1, 0.62)
+    assert w.check("job", [0.63], now=650) is None
+    assert w.check("job", [0.70], now=5000) == (2, 0.70)
+    assert w.check("job", [0.90], now=5040) is None
 
 
 def test_a_new_print_starts_again():
     w = ai.Warnings()
-    assert w.check("a", [0.7], now=0) == (2, 0.7)
+    assert w.check("a", [0.7, 0.7], now=0) == (2, 0.7)
     assert w.check("a", [0.9], now=40) is None
-    assert w.check("b", [0.5], now=80) == (1, 0.5)
+    assert w.check("b", [0.6], now=80) is None              # the last print's scores don't count
+    assert w.check("b", [0.6], now=120) == (1, 0.6)
 
 
 async def test_watcher_sends_early_warnings_only_while_printing(monkeypatch, tmp_path):
     w, sent = watcher(monkeypatch, tmp_path)
     await w.handle(frame(1))
-    await w.ai_scores([0.44])
+    await w.ai_scores([0.44, 0.48])
+    await w.ai_scores([0.61])
+    assert sent == []
+    await w.ai_scores([0.62])
     assert sent[-1][0] == "K1C: Creality AI suspects a problem"
-    assert "44 %" in sent[-1][1] and "layer 380 of 580" in sent[-1][1]
+    assert "62 %" in sent[-1][1] and "layer 380 of 580" in sent[-1][1]
     await w.handle(frame(5))
     await w.ai_scores([0.9])
     assert len(sent) == 2          # the pause alert, and no early warning while paused

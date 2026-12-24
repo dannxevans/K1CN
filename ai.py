@@ -120,15 +120,16 @@ def _total(content_range):
 class Warnings:
     """Turns the AI's scores during a print into at most two alerts before it would pause.
 
-    First alert: one score of `warn_at` or more, or a second suspicion within ten minutes of another. A lone low
-    score is left alone: successful prints have had those. Second alert: a score of `sure_at` or more."""
+    Nothing is sent until two scores of `warn_at` or more come within ten minutes. Lower ones never count, however
+    many there are, and neither does a lone high one: good prints have them too. From then on a score of `sure_at`
+    or more sends the stronger alert, straight away if it's the one that made the pair."""
 
     WINDOW = 600
 
-    def __init__(self, warn_at=0.40, sure_at=0.65):
+    def __init__(self, warn_at=0.60, sure_at=0.65):
         self.warn_at, self.sure_at = warn_at, sure_at
         self.job = None
-        self.recent = []         # (time, score) in the last ten minutes
+        self.recent = []         # when scores of `warn_at` or more came, in the last ten minutes
         self.level = 0           # alerts sent for this print: 0, 1 or 2
 
     def check(self, job, found, now=None):
@@ -138,9 +139,10 @@ class Warnings:
             self.job, self.recent, self.level = job, [], 0
         alert = None
         for score in found:
-            self.recent = [(t, s) for t, s in self.recent if now - t < self.WINDOW] + [(now, score)]
-            if self.level < 1 and (score >= self.warn_at or len(self.recent) >= 2):
-                self.level, alert = 1, (1, score)
-            if self.level < 2 and score >= self.sure_at:
-                self.level, alert = 2, (2, score)
+            if score < self.warn_at:
+                continue
+            self.recent = [t for t in self.recent if now - t < self.WINDOW] + [now]
+            level = 2 if score >= self.sure_at else 1
+            if level > self.level and (self.level or len(self.recent) >= 2):
+                self.level, alert = level, (level, score)
         return alert

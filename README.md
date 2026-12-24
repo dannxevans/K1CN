@@ -83,8 +83,8 @@ change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up aga
 | `APNS_TOPIC` | TDX's bundle ID, `uk.redwhitesky.tdx` |
 | `LISTEN_PORT` | Port TDX talks to, `8099` |
 | `AI_WATCH` | `1` reads Creality AI's log while printing for early warnings; `0` turns that off |
-| `AI_WARN_AT` | Creality AI's score (0 to 1) for the first early warning, `0.40` |
-| `AI_SURE_AT` | Its score for the second, `0.65` |
+| `AI_WARN_AT` | Creality AI's score (0 to 1) that counts towards an early warning, `0.60`; it takes two within ten minutes |
+| `AI_SURE_AT` | Its score for the stronger warning, `0.65` |
 
 ## Live Activity
 When a print starts, every iPhone with TDX registered gets a Live Activity
@@ -102,9 +102,9 @@ under `paused` (the pauses) and `error` (the warnings) in `NOTIFY_ON`.
 The AI only pauses when it's about 80 % sure, but it starts suspecting a failing
 print well before that. While a print runs, the notifier reads the new lines of
 the AI's own log (`solusp.log`, through Moonraker on port 7125) once a minute
-and sends at most two early warnings a print: one at the first suspicion of
-40 % or more, or two smaller ones within ten minutes, and one when it reaches
-65 %. A lone low score is ignored, as successful prints have those.
+and sends at most two early warnings a print: one when it scores 60 % or more
+twice within ten minutes, and a stronger one from 65 %. Lower scores and a lone
+high one are ignored, as good prints have those too.
 
 To try it without a printer: `python tools/fake_printer.py`, then
 `python tools/run_local.py <simulator UDID>`, and open http://127.0.0.1:7125/.

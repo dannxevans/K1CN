@@ -34,7 +34,7 @@ LOG_FRAMES = os.environ.get("LOG_FRAMES", "0") == "1"
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8099"))
 # Early warnings from Creality AI's own log while printing (see ai.py)
 AI_WATCH = os.environ.get("AI_WATCH", "1") == "1"
-AI_WARN_AT = float(os.environ.get("AI_WARN_AT", "0.40"))
+AI_WARN_AT = float(os.environ.get("AI_WARN_AT", "0.60"))
 AI_SURE_AT = float(os.environ.get("AI_SURE_AT", "0.65"))
 AI_POLL_SECS = 60
 
