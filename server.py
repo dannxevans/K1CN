@@ -1,4 +1,4 @@
-"""The small web service TDX talks to on the home network.
+"""The small web service on the home network: what TDX talks to, and the page that sets the alerts.
 
 POST /register    {device_token, environment, bundle_id, name, live_activity_start_token?, live_activity_token?}
 POST /unregister  {device_token}
@@ -7,14 +7,26 @@ GET  /health
 GET  /rules         the running print's layer rules        } only for an iPhone registered here,
 POST /rules         {file, kind, layer, until?, percent?}  } named by its push token in the
 POST /rules/remove  {id}                                   } X-TDX-Device header
+GET  /              the alerts page (web.html)
+GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and
+POST /alerts        {id, on?, urgent?}                     } nothing on the printer, so they need no registration,
+POST /alerts/ai     {warn?, sure?, times?, minutes?}       } only JSON from the page itself: other websites can't
+POST /alerts/own    {id?, kind, value, name, urgent, on}   } reach them through a browser.
+POST /alerts/remove {id}                                   }
+POST /alerts/save   {alerts?, ai?, own?, remove?}          } TDX's Save: every change at once, or none
+POST /alerts/test                                          }
 Errors come back as {"error": "..."} so TDX can show them.
 """
 import json
 import logging
+import os
 
 from aiohttp import web
 
 log = logging.getLogger("k1c-notify")
+
+
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web.html")
 
 
 def _error(status, message):
@@ -97,6 +109,53 @@ def make_app(push, printer_name, watcher=None):
             return _error(502, f"Apple didn't take it: {reason}.")
         return web.json_response({"ok": True})
 
+    def alerts():
+        if watcher is None:
+            raise web.HTTPServiceUnavailable(text=json.dumps({"error": "The notifier isn't watching a printer."}),
+                                             content_type="application/json")
+        return watcher.alerts
+
+    async def from_page(request):
+        """A change from the page. A browser asks before letting another website send JSON here, and gets no yes."""
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType(text=json.dumps({"error": "Send JSON."}),
+                                               content_type="application/json")
+        return await _body(request)
+
+    def alerts_now():
+        d, job = watcher.status()
+        return web.json_response({"printer": printer_name, "connected": watcher.ws is not None, "job": job,
+                                  "iphones": len(devices.all) if push.apns else 0, **alerts().listing()})
+
+    async def page(request):
+        return web.FileResponse(PAGE, headers={
+            "Cache-Control": "no-cache", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                                       "connect-src 'self'; img-src data:"})
+
+    async def get_alerts(request):
+        alerts()
+        return alerts_now()
+
+    def changes(apply):
+        async def handler(request):
+            body = await from_page(request)
+            try:
+                apply(alerts(), body)
+            except ValueError as exc:
+                return _error(400, str(exc))
+            return alerts_now()
+        return handler
+
+    async def test_all(request):
+        await from_page(request)
+        if not push.apns or not devices.all:
+            return _error(503, "No iPhone is registered for alerts yet: turn printer alerts on in TDX.")
+        reason = await push.alert(f"{printer_name} test alert", "Alerts from the printer reach this iPhone.", 3)
+        if reason:
+            return _error(502, f"Apple didn't take it: {reason}.")
+        return web.json_response({"ok": True})
+
     async def health(request):
         return web.json_response({"ok": True, "apple_push": bool(push.apns), "iphones": len(devices.all),
                                   "layer_rules": watcher is not None})
@@ -104,7 +163,14 @@ def make_app(push, printer_name, watcher=None):
     app = web.Application(client_max_size=64 * 1024)
     app.add_routes([web.post("/register", register), web.post("/unregister", unregister),
                     web.post("/test", test), web.get("/health", health),
-                    web.get("/rules", rules), web.post("/rules", add_rule), web.post("/rules/remove", remove_rule)])
+                    web.get("/rules", rules), web.post("/rules", add_rule), web.post("/rules/remove", remove_rule),
+                    web.get("/", page), web.get("/alerts", get_alerts),
+                    web.post("/alerts", changes(lambda a, body: a.change(body))),
+                    web.post("/alerts/ai", changes(lambda a, body: a.change_ai(body))),
+                    web.post("/alerts/own", changes(lambda a, body: a.put_own(body))),
+                    web.post("/alerts/remove", changes(lambda a, body: a.remove_own(body.get("id")))),
+                    web.post("/alerts/save", changes(lambda a, body: a.apply(body))),
+                    web.post("/alerts/test", test_all)])
     return app
 
 

@@ -67,6 +67,16 @@ Start any print and press **Pause** on the printer screen: you should get
 "K1C paused: swap filament". With `LOG_FRAMES=1` the log shows every status
 change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up again.
 
+## Alerts page
+Open `http://<unraid-ip>:8099` in a browser on the home network to turn each
+alert on or off, choose which are urgent (they break through a Focus), set how
+sure Creality AI must be, and add alerts of your own: progress, layer, time left,
+a long pause, chamber temperature, bed cooled after a print. Changes apply at once and are kept in `alerts.json`
+in the data folder. What is changed there wins over `NOTIFY_ON`, `AI_WATCH`,
+`AI_WARN_AT` and `AI_SURE_AT` below; the rest still follows them. The page has no
+login and can't control the printer, so don't open the port to the internet. TDX has the same settings under
+Settings > Notifications.
+
 ## Settings (.env)
 | Setting | What it does |
 |---|---|

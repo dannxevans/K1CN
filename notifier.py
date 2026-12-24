@@ -9,6 +9,7 @@ registered in TDX, which also get the print as a Live Activity.
 Settings come from environment variables (see docker-compose.yml).
 """
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -19,6 +20,7 @@ import urllib.request
 import websockets
 
 import ai
+import alerts
 import push as apple
 import rules as layer_rules
 import server
@@ -49,11 +51,16 @@ log = logging.getLogger("k1c-notify")
 
 
 # ---------------------------------------------------------------- ntfy -----
+def _header(text):
+    """A header can't hold °, accents or emoji as they are; ntfy reads this form of them."""
+    return text if text.isascii() else f"=?UTF-8?B?{base64.b64encode(text.encode()).decode()}?="
+
+
 def _post(title, message, priority, tags):
     req = urllib.request.Request(
         f"{NTFY_SERVER}/{NTFY_TOPIC}",
         data=message.encode("utf-8"),
-        headers={"Title": title, "Priority": str(priority), "Tags": tags},
+        headers={"Title": _header(title), "Priority": str(priority), "Tags": tags},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=15) as r:
@@ -182,7 +189,13 @@ class Watcher:
         self.job = {}             # the print in progress as last seen, for when it leaves the status
         self.rules = layer_rules.Rules()
         self.ws = None            # the printer connection, for the layer rules' commands
-        self.ai_warnings = ai.Warnings(AI_WARN_AT, AI_SURE_AT)
+        self.alerts = alerts.Alerts(NOTIFY_ON, AI_WATCH, AI_WARN_AT, AI_SURE_AT)
+        self.ai_warnings = ai.Warnings()
+
+    async def alert(self, which, title, message, priority, tags):
+        """One of the built-in alerts, if it's on."""
+        if self.alerts.on(which):
+            await notify(title, message, self.alerts.priority(which, priority), tags)
 
     async def send(self, params):
         """One of the printer's `set` commands, the same ones TDX sends."""
@@ -217,6 +230,7 @@ class Watcher:
         if PUSH:
             await PUSH.activity(d, now, job_name(d))
         await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
+        await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
             self.runout_sent = runout(d)
@@ -229,10 +243,8 @@ class Watcher:
         # Filament runout (sensor), sent once per runout
         if runout(d) and not self.runout_sent:
             self.runout_sent = True
-            if "runout" in NOTIFY_ON:
-                await notify(f"{PRINTER_NAME}: filament ran out",
-                             f"{name} paused at {layer or 'current layer'}. Load filament and resume.",
-                             5, "warning")
+            await self.alert("runout", f"{PRINTER_NAME}: filament ran out",
+                             f"{name} paused at {layer or 'current layer'}. Load filament and resume.", 5, "warning")
         elif not runout(d):
             self.runout_sent = False
 
@@ -241,10 +253,10 @@ class Watcher:
         if code and code != self.err_sent:
             self.err_sent = code
             await self.ai_code(code, name, layer)
-            if not ai.kind(code) and "error" in NOTIFY_ON:
-                await notify(f"{PRINTER_NAME}: error {int(code)}",
-                             f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
-                             5, "rotating_light")
+            if not ai.kind(code):
+                await self.alert("error", f"{PRINTER_NAME}: error {int(code)}",
+                                 f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
+                                 5, "rotating_light")
         elif not code:
             self.err_sent = 0
 
@@ -258,35 +270,34 @@ class Watcher:
             await notify(f"{PRINTER_NAME} paused at layer {ruled}",
                          f"{name} paused at layer {ruled}, as you asked. Resume on the printer or in TDX.",
                          5, "pause_button")
-        elif now == "paused" and "paused" in NOTIFY_ON and not runout(d) and ai.kind(code) != ai.PAUSE:
-            await notify(f"{PRINTER_NAME} paused: swap filament",
-                         f"{name} paused at {layer or 'the colour change'}. "
-                         f"Swap filament on the printer screen, then resume.",
-                         5, "pause_button,art")
-        elif now == "printing" and prev == "paused" and "resumed" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME} resumed", f"{name} {left}".strip(), 2, "arrow_forward")
-        elif now == "printing" and prev in ("idle", "processing", "completed", "stopped") and "started" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME} started", f"{name} {left}".strip(), 2, "printer")
-        elif now == "completed" and "completed" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME}: print finished", f"{name} is done.", 3, "white_check_mark")
-        elif now == "stopped" and prev in ("printing", "paused") and "stopped" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME}: print stopped", f"{name} was stopped at {layer or 'an unknown layer'}.",
-                         4, "stop_sign")
-
+        elif now == "paused" and not runout(d) and ai.kind(code) != ai.PAUSE:
+            await self.alert("paused", f"{PRINTER_NAME} paused: swap filament",
+                             f"{name} paused at {layer or 'the colour change'}. "
+                             f"Swap filament on the printer screen, then resume.",
+                             5, "pause_button,art")
+        elif now == "printing" and prev == "paused":
+            await self.alert("resumed", f"{PRINTER_NAME} resumed", f"{name} {left}".strip(), 2, "arrow_forward")
+        elif now == "printing" and prev in ("idle", "processing", "completed", "stopped"):
+            await self.alert("started", f"{PRINTER_NAME} started", f"{name} {left}".strip(), 2, "printer")
+        elif now == "completed":
+            await self.alert("completed", f"{PRINTER_NAME}: print finished", f"{name} is done.", 3, "white_check_mark")
+        elif now == "stopped" and prev in ("printing", "paused"):
+            await self.alert("stopped", f"{PRINTER_NAME}: print stopped",
+                             f"{name} was stopped at {layer or 'an unknown layer'}.", 4, "stop_sign")
 
     async def ai_code(self, code, name, layer):
         """An alert for one of Creality AI's codes in the status."""
         what = ai.kind(code)
         at = f"{name} at {layer}" if layer else name
-        if what == ai.PAUSE and "paused" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME} paused: {ai.CODES[int(code)][1]}",
-                         f"{ai.sentence(code)} {at}. Check the camera in TDX, then Resume or Stop.",
-                         5, "pause_button,eyes")
-        elif what == ai.WARN and "error" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME}: {ai.CODES[int(code)][1]}",
-                         f"{ai.sentence(code)} {at}. Have a look at the camera in TDX.", 4, "eyes")
-        elif what == ai.INFO and "error" in NOTIFY_ON:
-            await notify(f"{PRINTER_NAME}: {ai.CODES[int(code)][1]}", ai.sentence(code), 3, "eyes")
+        if what == ai.PAUSE:
+            await self.alert("ai_paused", f"{PRINTER_NAME} paused: {ai.CODES[int(code)][1]}",
+                             f"{ai.sentence(code)} {at}. Check the camera in TDX, then Resume or Stop.",
+                             5, "pause_button,eyes")
+        elif what == ai.WARN:
+            await self.alert("ai_warning", f"{PRINTER_NAME}: {ai.CODES[int(code)][1]}",
+                             f"{ai.sentence(code)} {at}. Have a look at the camera in TDX.", 4, "eyes")
+        elif what == ai.INFO:
+            await self.alert("ai_warning", f"{PRINTER_NAME}: {ai.CODES[int(code)][1]}", ai.sentence(code), 3, "eyes")
 
     async def ai_scores(self, found):
         """Creality AI's suspicions from its log, before it would pause: at most two alerts a print."""
@@ -294,20 +305,22 @@ class Watcher:
         if job_state(d) != "printing" or not found:
             return
         key = f"{d.get('printFileName')}@{int(num(d.get('printStartTime')) or 0)}"
+        limits = self.alerts.ai
+        self.ai_warnings.set(limits["warn"] / 100, limits["sure"] / 100, limits["times"], limits["minutes"] * 60)
         alert = self.ai_warnings.check(key, found)
-        if not alert or "error" not in NOTIFY_ON:
+        if not alert:
             return
         level, score = alert
         name, layer = job_name(d), layer_text(d)
         at = f"{name} at {layer}" if layer else name
         sure = f"{round(score * 100)} %"
         if level == 1:
-            await notify(f"{PRINTER_NAME}: Creality AI suspects a problem",
-                         f"It's {sure} sure {at} has gone wrong. Have a look at the camera in TDX.", 4, "eyes")
+            await self.alert("ai_early", f"{PRINTER_NAME}: Creality AI suspects a problem",
+                             f"It's {sure} sure {at} has gone wrong. Have a look at the camera in TDX.", 4, "eyes")
         else:
-            await notify(f"{PRINTER_NAME}: Creality AI is fairly sure of a problem",
-                         f"It's {sure} sure {at} has gone wrong, and pauses the print if it gets surer. "
-                         f"Check the camera in TDX.", 5, "eyes,warning")
+            await self.alert("ai_early", f"{PRINTER_NAME}: Creality AI is fairly sure of a problem",
+                             f"It's {sure} sure {at} has gone wrong, and pauses the print if it gets surer. "
+                             f"Check the camera in TDX.", 5, "eyes,warning")
 
 
 async def watch_ai(w):
@@ -315,7 +328,7 @@ async def watch_ai(w):
     reader = ai.Log(PRINTER_HOST)
     while True:
         await asyncio.sleep(AI_POLL_SECS)
-        if job_state(w.data) != "printing":
+        if job_state(w.data) != "printing" or not w.alerts.on("ai_early"):
             reader.offset = None        # start from the end of the log when the next print runs
             continue
         try:
@@ -382,8 +395,7 @@ async def main():
         await notify(f"{PRINTER_NAME} notifier running",
                      "You'll get an alert here when a print pauses, finishes or has a problem.", 2, "printer",
                      ntfy_only=True)
-    if AI_WATCH:
-        asyncio.create_task(watch_ai(w))
+    asyncio.create_task(watch_ai(w))
     backoff = 5
     while True:
         try:

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Printer alerts</title>
+<style>
+:root { --bg:#f2f2f7; --card:#fff; --ink:#1c1c1e; --soft:#6a6a70; --line:#e3e3e8; --field:#f2f2f7; --edge:#8e8e93;
+  --blue:#0068d6; --on:#248a3d; --off:#8e8e93; --red:#c9251c; --amber:#a34b00; --amber-bg:#fff0e0 }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --ink:#f5f5f7; --soft:#a1a1a8; --line:#38383a;
+  --field:#2c2c2e; --edge:#7c7c82; --blue:#5aaeff; --on:#2fae4e; --off:#5b5b60; --red:#ff7a70; --amber:#ffb25a; --amber-bg:#3d2a12 } }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif }
+main { max-width:600px; margin:0 auto; padding:28px 16px calc(100px + env(safe-area-inset-bottom)) }
+header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px }
+h1 { font-size:30px; line-height:1.15; margin:0; letter-spacing:-.02em }
+#state { color:var(--soft); font-size:15px }
+h2 { font-size:20px; margin:28px 4px 8px; letter-spacing:-.01em }
+.card { background:var(--card); border-radius:14px; overflow:hidden }
+.row { display:flex; align-items:center; gap:12px; min-height:60px; padding:8px 14px }
+.row + .row, .row + form, form + .row { border-top:1px solid var(--line) }
+.name { flex:1; min-width:0; overflow-wrap:anywhere }
+.name small { display:block; color:var(--soft); font-size:14px }
+button { font:inherit; color:var(--blue); background:none; border:0; padding:0; cursor:pointer }
+button:disabled { opacity:.45; cursor:default }
+button.name { text-align:left; color:var(--ink); min-height:44px }
+.chip { font-size:14px; min-height:44px; display:flex; align-items:center }
+.chip span { padding:4px 10px; border-radius:99px; border:1px solid var(--edge); color:var(--soft) }
+.chip[aria-pressed=true] span { background:var(--amber-bg); border-color:transparent; color:var(--amber); font-weight:600 }
+.switch { width:51px; height:31px; border-radius:99px; background:var(--off); position:relative; flex:none; transition:background .15s }
+.switch::after { content:""; position:absolute; top:2px; left:2px; width:27px; height:27px; border-radius:50%; background:#fff; transition:transform .15s }
+.switch[aria-checked=true] { background:var(--on) }
+.switch[aria-checked=true]::after { transform:translateX(20px) }
+:focus-visible { outline:3px solid var(--blue); outline-offset:2px }
+input, select { font:inherit; color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:9px; min-height:44px; padding:6px 10px; max-width:100% }
+input[type=number] { width:76px; text-align:right }
+.sum input[type=number] { width:50px; padding:6px 8px; text-align:center }
+input[type=number] { appearance:textfield; -moz-appearance:textfield }
+input::-webkit-inner-spin-button { display:none }
+.sum { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+form { padding:14px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+form label.wide { display:grid; gap:4px; font-size:14px; color:var(--soft) }
+form label.wide > * { font-size:17px; width:100% }
+.line { display:flex; align-items:center; gap:10px }
+.line select { flex:1; min-width:0 }
+.unit { min-width:28px }
+.main { background:var(--blue); color:var(--card); font-weight:600; border-radius:10px; min-height:44px; padding:0 18px }
+.plain { min-height:44px; padding:0 8px }
+#add { padding:0 }
+.red { color:var(--red); margin-left:auto }
+#say { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px);
+  background:var(--ink); color:var(--bg); border-radius:12px; padding:11px 16px; font-size:15px }
+#say:empty { display:none }
+@media (prefers-reduced-motion: reduce) { * { transition:none !important } }
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1 id="title">Printer alerts</h1><div id="state">Loading…</div></div>
+    <button class="plain" id="test" hidden>Send test</button></header>
+  <div id="page"></div>
+</main>
+<div id="say" role="status" aria-live="polite"></div>
+<script>
+"use strict";
+let now = null, editing = null, timer;      // editing: null, "new" or the id of one of Danny's own alerts
+const $ = id => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e && !k.startsWith("aria")) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...children);
+  return e;
+}
+
+function say(text) {
+  $("say").textContent = text;
+  clearTimeout(timer);
+  timer = setTimeout(() => $("say").textContent = "", 5000);
+}
+
+async function call(path, body) {
+  let r, answer;
+  try {
+    r = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    answer = await r.json();
+  } catch { throw new Error("The notifier isn't answering."); }
+  if (!r.ok) throw new Error(answer.error || "That didn't work.");
+  return answer;
+}
+
+// Sends a change, then shows what the notifier now has: the old setting if it said no.
+async function change(path, body, done) {
+  try {
+    now = await call(path, body);
+    if (done) done();
+  } catch (e) { say(e.message); }
+  draw();
+}
+
+const toggle = (label, on, set) => el("button", { type: "button", className: "switch", role: "switch",
+  "aria-checked": String(on), "aria-label": label, id: "switch " + label, onclick: () => set(!on) });
+const urgent = (label, on, set) => el("button", { type: "button", className: "chip", "aria-pressed": String(on),
+  "aria-label": "Urgent: " + label, id: "urgent " + label, onclick: () => set(!on) }, el("span", {}, "Urgent"));
+
+const builtIn = group => now.alerts.filter(a => a.group === group).map(a => el("div", { className: "row" },
+  el("div", { className: "name" }, a.name),
+  ...(a.on ? [urgent(a.name, a.urgent, v => change("alerts", { id: a.id, urgent: v }))] : []),
+  toggle(a.name, a.on, v => change("alerts", { id: a.id, on: v }))));
+
+function aiLimits() {
+  if (!now.alerts.find(a => a.id === "ai_early").on) return [];
+  const box = (key, label) => el("input", { type: "number", inputMode: "numeric", value: now.ai[key], id: "ai " + key,
+    "aria-label": label, onchange: e => change("alerts/ai", { [key]: e.target.value }) });
+  return [
+    el("div", { className: "row" }, el("div", { className: "sum" }, "First at", box("warn", "First alert, percent"), "%")),
+    el("div", { className: "row" }, el("div", { className: "sum" }, "Seen", box("times", "Times"), "times in", box("minutes", "Minutes"), "min")),
+    el("div", { className: "row" }, el("div", { className: "sum" }, "Stronger at", box("sure", "Stronger alert, percent"), "%"))];
+}
+
+const kindOf = id => now.kinds.find(k => k.id === id);
+const words = a => { const k = kindOf(a.kind); return `${k.label} ${a.value}${k.unit === "%" ? " %" : k.unit ? " " + k.unit : ""}`; };
+
+function form(a) {
+  const kind = el("select", { "aria-label": "When" }, ...now.kinds.map(k => el("option", { value: k.id }, k.label)));
+  const value = el("input", { type: "number", inputMode: "numeric", "aria-label": "Value", required: true });
+  const unit = el("span", { className: "unit" });
+  const name = el("input", { type: "text", maxLength: 60, value: a.name || "", autocomplete: "off" });
+  let loud = a.urgent || false;
+  const chip = el("button", { type: "button", className: "chip", "aria-pressed": String(loud),
+    onclick: () => { loud = !loud; chip.setAttribute("aria-pressed", String(loud)); } }, el("span", {}, "Urgent"));
+  const fit = v => { const k = kindOf(kind.value); unit.textContent = k.unit; value.min = k.min; value.max = k.max; value.value = v ?? k.value; };
+  kind.value = a.kind || now.kinds[0].id;
+  kind.addEventListener("change", () => fit());
+  fit(a.value);
+  const close = () => { editing = null; };
+  return el("form", { onsubmit: e => { e.preventDefault();
+      call("alerts/own", { ...(a.id && { id: a.id }), kind: kind.value, value: value.value, name: name.value, urgent: loud, on: a.on ?? true })
+        .then(r => { now = r; close(); draw(); }, err => say(err.message)); } },
+    el("div", { className: "line" }, kind, value, unit),
+    el("label", { className: "wide" }, "Name (optional)", name),
+    el("div", { className: "line" }, el("button", { type: "submit", className: "main" }, a.id ? "Save" : "Add"),
+      el("button", { type: "button", className: "plain", onclick: () => { close(); draw(); } }, "Cancel"), chip,
+      ...(a.id ? [el("button", { type: "button", className: "plain red",
+        onclick: () => change("alerts/remove", { id: a.id }, close) }, "Delete")] : [])));
+}
+
+function own() {
+  const rows = now.own.map(a => editing === a.id ? form(a) : el("div", { className: "row" },
+    el("button", { type: "button", className: "name", id: "own " + a.id, "aria-label": "Edit " + (a.name || words(a)), onclick: () => { editing = a.id; draw(); } },
+      a.name || words(a), ...(a.name ? [el("small", {}, words(a))] : [])),
+    ...(a.on ? [urgent(a.name || words(a), a.urgent, v => change("alerts/own", { ...a, urgent: v }))] : []),
+    toggle(a.name || words(a), a.on, v => change("alerts/own", { ...a, on: v }))));
+  rows.push(editing === "new" ? form({}) : el("div", { className: "row" },
+    el("button", { type: "button", className: "plain", id: "add", onclick: () => { editing = "new"; draw(); } }, "Add alert")));
+  return rows;
+}
+
+const JOBS = { printing: "Printing", paused: "Paused", processing: "Getting ready", completed: "Finished", stopped: "Stopped", error: "Error", idle: "Idle" };
+function heading() {
+  document.title = $("title").textContent = now.printer + " alerts";
+  $("state").textContent = now.connected ? JOBS[now.job] || "Idle" : "Printer offline";
+  $("test").hidden = !now.iphones;
+}
+
+function draw() {
+  if (!now) return;
+  heading();
+  const focus = document.activeElement?.id;
+  const section = (title, rows) => [el("h2", {}, title), el("div", { className: "card" }, ...rows)];
+  $("page").replaceChildren(...section("Prints", builtIn("print")), ...section("Creality AI", builtIn("ai")),
+    ...section("Early warning", [...builtIn("early"), ...aiLimits()]),
+    ...section("Your alerts", own()));
+  if (editing && !focus?.startsWith("ai ")) $("page").querySelector("form select")?.focus();
+  else if (focus) $(focus)?.focus();
+}
+
+$("test").addEventListener("click", async e => {
+  e.target.disabled = true;
+  try { await call("alerts/test", {}); say("Test sent."); } catch (err) { say(err.message); }
+  e.target.disabled = false;
+});
+
+async function refresh(first) {
+  try {
+    const fresh = await call("alerts");
+    if (first || !now) { now = fresh; draw(); }
+    else { now.connected = fresh.connected; now.job = fresh.job; now.iphones = fresh.iphones; heading(); }
+  } catch (e) { $("state").textContent = e.message; }
+}
+refresh(true);
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

@@ -3,7 +3,7 @@ LABEL org.opencontainers.image.source="https://github.com/dannxevans/K1CN"
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY ai.py notifier.py push.py rules.py server.py ./
+COPY ai.py alerts.py notifier.py push.py rules.py server.py web.html ./
 ENV PYTHONUNBUFFERED=1 DATA_DIR=/data
 VOLUME /data
 EXPOSE 8099
