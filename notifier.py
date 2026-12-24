@@ -100,17 +100,25 @@ def error_code(d):
     return num(code) or 0
 
 
+# The K1C's code for no filament at its sensor, which it also reports when the filament comes out at a colour change
+NO_FILAMENT = 200
+
+
 def job_state(d):
     """Printer status from the K1C's telemetry.
 
     state: 1 printing, 5 paused, 4 stopped, 2 finished; 0/7/9 are brief
-    in-between states at the start or end of a job. Creality AI's codes are
-    not errors: with 101, 103 and 104 the print is paused, waiting for you,
-    and with the rest it carries on.
+    in-between states at the start or end of a job, and 8 is heating back up
+    to carry on after a pause. Creality AI's codes are not errors: with 101,
+    103 and 104 the print is paused, waiting for you, and with the rest it
+    carries on. A paused print stays paused whatever the printer reports, as
+    it can still be resumed, and NO_FILAMENT never makes a print an error.
     """
-    if error_code(d) and not ai.kind(error_code(d)):
-        return "error"
     state = num(d.get("state"))
+    code = error_code(d)
+    can_carry_on = d.get("printFileName") and (state in (5, 8) or (state == 1 and code == NO_FILAMENT))
+    if code and not ai.kind(code) and not can_carry_on:
+        return "error"
     if not d.get("printFileName"):
         return "idle"
     progress = num(d.get("printProgress"))
@@ -127,7 +135,7 @@ def job_state(d):
         return "stopped"
     if state == 1:
         return "printing"
-    if state in (0, 7, 9):
+    if state in (0, 7, 8, 9):
         return "processing"
     return "idle"
 
@@ -194,6 +202,7 @@ class Watcher:
         self.paused_at = None     # when the pause the print is in began; 0 if it was already paused on connecting
         self.swapping = False     # the filament was taken out while the print was paused
         self.err_sent = 0
+        self.was_paused = False   # the print was paused, and may be heating back up to carry on
         self.job = {}             # the print in progress as last seen, for when it leaves the status
         self.rules = layer_rules.Rules()
         self.ws = None            # the printer connection, for the layer rules' commands
@@ -242,6 +251,7 @@ class Watcher:
         await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
+            self.was_paused = now == "paused"
             self.runout_sent = runout(d)
             self.err_sent = error_code(d)
             log.info("printer status: %s (%s)", now, job_name(d) if d.get("printFileName") else "no job")
@@ -262,7 +272,7 @@ class Watcher:
         if code and code != self.err_sent:
             self.err_sent = code
             await self.ai_code(code, name, layer)
-            if not ai.kind(code):
+            if not ai.kind(code) and not (code == NO_FILAMENT and self.swapping):
                 await self.alert("error", f"{PRINTER_NAME}: error {int(code)}",
                                  f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
                                  5, "rotating_light")
@@ -272,6 +282,8 @@ class Watcher:
         if now == self.last:
             return
         prev, self.last = self.last, now
+        resumed = now == "printing" and self.was_paused
+        self.was_paused = now == "paused" or (now == "processing" and self.was_paused)
         log.info("status %s -> %s", prev, now)
 
         ruled = self.rules.pause_was_ours() if now == "paused" else None
@@ -284,7 +296,7 @@ class Watcher:
                              f"{name} paused at {layer or 'the colour change'}. "
                              f"Swap filament on the printer screen, then resume.",
                              5, "pause_button,art")
-        elif now == "printing" and prev == "paused":
+        elif resumed:
             await self.alert("resumed", f"{PRINTER_NAME} resumed", f"{name} {left}".strip(), 2, "arrow_forward")
         elif now == "printing" and prev in ("idle", "processing", "completed", "stopped"):
             await self.alert("started", f"{PRINTER_NAME} started", f"{name} {left}".strip(), 2, "printer")

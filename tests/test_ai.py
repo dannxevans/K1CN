@@ -35,7 +35,15 @@ def test_ai_warning_keeps_printing():
 
 def test_other_codes_are_still_errors():
     assert notifier.job_state(frame(1, 2564)) == "error"
-    assert notifier.job_state({**frame(5), "err": 2111}) == "error"
+    assert notifier.job_state({**frame(4), "err": 2111}) == "error"
+    assert notifier.job_state({"state": 5, "err": 2111}) == "error"
+
+
+def test_a_paused_print_stays_paused_under_an_error():
+    assert notifier.job_state(frame(5, 200)) == "paused"
+    assert notifier.job_state(frame(5, 2564)) == "paused"
+    assert notifier.job_state(frame(8, 200)) == "processing"
+    assert notifier.job_state(frame(1, 200)) == "printing"
 
 
 def test_live_activity_says_why_it_paused():
