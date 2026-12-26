@@ -74,7 +74,8 @@ sure Creality AI must be, and add alerts of your own: progress, layer, time left
 a long pause, chamber temperature, bed cooled after a print. Changes apply at once and are kept in `alerts.json`
 in the data folder. What is changed there wins over `NOTIFY_ON`, `AI_WATCH`,
 `AI_WARN_AT` and `AI_SURE_AT` below; the rest still follows them. The page has no
-login and can't control the printer, so don't open the port to the internet. TDX has the same settings under
+login, so don't open the port to the internet. The case fan's settings are the only ones there that change anything
+on the printer. TDX has the same settings under
 Settings > Notifications.
 
 ## Settings (.env)
@@ -118,6 +119,20 @@ high one are ignored, as good prints have those too.
 
 To try it without a printer: `python tools/fake_printer.py`, then
 `python tools/run_local.py <simulator UDID>`, and open http://127.0.0.1:7125/.
+
+## Case fan
+While PLA or PETG prints, the notifier turns the case fan on full once the chamber gets too warm, and
+sends an alert if it keeps warming up with the fan on:
+
+| | Fan on over | Alert at |
+|---|---|---|
+| PLA | 35 °C | 40 °C |
+| PETG | 40 °C | 45 °C |
+
+The switch and all four temperatures are on the alerts page and in TDX. It goes by the filament the print really uses,
+from Moonraker on port 7125; a print with both follows PLA's temperatures, and one with anything else is left alone.
+The fan stays on until the print's own file turns it off. If you turn it down, it's left down for that print. One
+that's off after a pause is turned back on, as the printer may have done that itself.
 
 ## Layer rules
 While a print runs, TDX's Printer page can set rules for it, which the notifier

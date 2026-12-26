@@ -21,6 +21,7 @@ import websockets
 
 import ai
 import alerts
+import chamber
 import push as apple
 import rules as layer_rules
 import server
@@ -207,6 +208,7 @@ class Watcher:
         self.rules = layer_rules.Rules()
         self.ws = None            # the printer connection, for the layer rules' commands
         self.alerts = alerts.Alerts(NOTIFY_ON, AI_WATCH, AI_WARN_AT, AI_SURE_AT)
+        self.fan = chamber.Fan(PRINTER_HOST)
         self.ai_warnings = ai.Warnings()
 
     async def alert(self, which, title, message, priority, tags):
@@ -249,6 +251,7 @@ class Watcher:
             await PUSH.activity(d, now, job_name(d), self.swapping)
         await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
         await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
+        await self.fan.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME, self.alerts.fan)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
             self.was_paused = now == "paused"

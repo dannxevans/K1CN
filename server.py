@@ -8,12 +8,13 @@ GET  /rules         the running print's layer rules        } only for an iPhone 
 POST /rules         {file, kind, layer, until?, percent?}  } named by its push token in the
 POST /rules/remove  {id}                                   } X-TDX-Device header
 GET  /              the alerts page (web.html)
-GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and
-POST /alerts        {id, on?, urgent?}                     } nothing on the printer, so they need no registration,
-POST /alerts/ai     {warn?, sure?, times?, minutes?}       } only JSON from the page itself: other websites can't
-POST /alerts/own    {id?, kind, value, name, urgent, on}   } reach them through a browser.
+GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and,
+POST /alerts        {id, on?, urgent?}                     } on the printer, only when the case fan comes on, so they
+POST /alerts/ai     {warn?, sure?, times?, minutes?}       } need no registration, only JSON from the page itself:
+POST /alerts/fan    {on?, pla?, pla_alert?, petg?, petg_alert?}  } other websites can't reach them through a browser.
+POST /alerts/own    {id?, kind, value, name, urgent, on}   }
 POST /alerts/remove {id}                                   }
-POST /alerts/save   {alerts?, ai?, own?, remove?}          } TDX's Save: every change at once, or none
+POST /alerts/save   {alerts?, ai?, fan?, own?, remove?}    } TDX's Save: every change at once, or none
 POST /alerts/test                                          }
 Errors come back as {"error": "..."} so TDX can show them.
 """
@@ -167,6 +168,7 @@ def make_app(push, printer_name, watcher=None):
                     web.get("/", page), web.get("/alerts", get_alerts),
                     web.post("/alerts", changes(lambda a, body: a.change(body))),
                     web.post("/alerts/ai", changes(lambda a, body: a.change_ai(body))),
+                    web.post("/alerts/fan", changes(lambda a, body: a.change_fan(body))),
                     web.post("/alerts/own", changes(lambda a, body: a.put_own(body))),
                     web.post("/alerts/remove", changes(lambda a, body: a.remove_own(body.get("id")))),
                     web.post("/alerts/save", changes(lambda a, body: a.apply(body))),

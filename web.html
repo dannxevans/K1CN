@@ -123,6 +123,16 @@ function aiLimits() {
     el("div", { className: "row" }, el("div", { className: "sum" }, "Stronger at", box("sure", "Stronger alert, percent"), "%"))];
 }
 
+function fan() {
+  const box = (key, label) => el("input", { type: "number", inputMode: "numeric", value: now.fan[key], id: "fan " + key,
+    "aria-label": label, onchange: e => change("alerts/fan", { [key]: e.target.value }) });
+  const row = (key, name) => el("div", { className: "row" }, el("div", { className: "sum" }, name + " over",
+    box(key, name + ": fan on over, °C"), "alert at", box(key + "_alert", name + ": alert at, °C"), "°C"));
+  return [el("div", { className: "row" }, el("div", { className: "name" }, "On when the chamber is warm"),
+      toggle("Case fan", now.fan.on, v => change("alerts/fan", { on: v }))),
+    ...(now.fan.on ? [row("pla", "PLA"), row("petg", "PETG")] : [])];
+}
+
 const kindOf = id => now.kinds.find(k => k.id === id);
 const words = a => { const k = kindOf(a.kind); return `${k.label} ${a.value}${k.unit === "%" ? " %" : k.unit ? " " + k.unit : ""}`; };
 
@@ -175,8 +185,8 @@ function draw() {
   const section = (title, rows) => [el("h2", {}, title), el("div", { className: "card" }, ...rows)];
   $("page").replaceChildren(...section("Prints", builtIn("print")), ...section("Creality AI", builtIn("ai")),
     ...section("Early warning", [...builtIn("early"), ...aiLimits()]),
-    ...section("Your alerts", own()));
-  if (editing && !focus?.startsWith("ai ")) $("page").querySelector("form select")?.focus();
+    ...section("Case fan", fan()), ...section("Your alerts", own()));
+  if (editing && !/^(ai|fan) /.test(focus)) $("page").querySelector("form select")?.focus();
   else if (focus) $(focus)?.focus();
 }
 

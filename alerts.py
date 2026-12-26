@@ -3,7 +3,8 @@
 Only what was changed there is kept, in DATA_DIR/alerts.json. Anything not changed follows NOTIFY_ON, AI_WATCH,
 AI_WARN_AT and AI_SURE_AT, and the page wins where both say something. Changes apply straight away.
 
-Own alerts work on every print, unlike TDX's layer rules, and never send anything to the printer.
+Own alerts work on every print, unlike TDX's layer rules, and never send anything to the printer. The case fan's
+settings are kept here too; chamber.py does the work.
 """
 import copy
 import json
@@ -40,6 +41,9 @@ KINDS = {
     "bed_below": ("Print over and bed down to", "°C", 20, 90, 35),
 }
 AI_LIMITS = {"warn": (1, 99), "sure": (1, 99), "times": (1, 5), "minutes": (1, 60)}
+# When the case fan comes on for a warm chamber, and when it's too warm even so (°C)
+FAN = {"on": True, "pla": 35, "pla_alert": 40, "petg": 40, "petg_alert": 45}
+FAN_LIMITS = (25, 70)
 MOST = 30                  # own alerts
 CHAMBER_REARM = 3          # degrees the chamber must drop before its alert can go again
 
@@ -79,6 +83,8 @@ class Alerts:
         self.changed = {}         # id -> {"on"?, "urgent"?}
         self.ai = {"warn": round(warn_at * 100), "sure": round(sure_at * 100), "times": 2, "minutes": 10}
         self.ai_changed = {}
+        self.fan = dict(FAN)
+        self.fan_changed = {}
         self.own = []
         self._load()
         # Where each own alert is with the print that's running
@@ -98,6 +104,7 @@ class Alerts:
             for k, v in (saved.get("ai") or {}).items():
                 if k in AI_LIMITS:
                     self.ai_changed[k] = _whole(v, *AI_LIMITS[k], k)
+            self._change_fan(saved.get("fan") or {})
             for a in (saved.get("own") or [])[:MOST]:
                 self.own.append({"id": str(a["id"]), **_clean(a)})
         except FileNotFoundError:
@@ -110,7 +117,8 @@ class Alerts:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"alerts": self.changed, "ai": self.ai_changed, "own": self.own}, f, indent=2)
+            json.dump({"alerts": self.changed, "ai": self.ai_changed, "fan": self.fan_changed,
+                       "own": self.own}, f, indent=2)
         os.replace(tmp, self.path)
 
     # ----------------------------------------------------- what the notifier asks -----
@@ -130,7 +138,7 @@ class Alerts:
     def listing(self):
         return {"alerts": [{"id": i, "name": name, "group": group, "on": self.on(i), "urgent": self.urgent(i)}
                            for i, (name, group, _, _) in BUILT_IN.items()],
-                "ai": self.ai, "own": self.own,
+                "ai": self.ai, "fan": self.fan, "own": self.own,
                 "kinds": [{"id": k, "label": label, "unit": unit, "min": low, "max": high, "value": value}
                           for k, (label, unit, low, high, value) in KINDS.items()]}
 
@@ -139,6 +147,9 @@ class Alerts:
 
     def change_ai(self, body):
         self.apply({"ai": body})
+
+    def change_fan(self, body):
+        self.apply({"fan": body})
 
     def put_own(self, body):
         self.apply({"own": [body]})
@@ -149,19 +160,23 @@ class Alerts:
     def apply(self, body):
         """Saves any number of changes at once, or none of them if one is refused:
         {"alerts": [{id, on?, urgent?}], "ai": {warn?, sure?, times?, minutes?},
-         "own": [{id?, kind, value, name, urgent, on}], "remove": [id]}. "own" adds an alert, or changes the one with
-        that id; anything not mentioned stays as it is."""
+         "fan": {on?, pla?, pla_alert?, petg?, petg_alert?}, "own": [{id?, kind, value, name, urgent, on}],
+         "remove": [id]}. "own" adds an alert, or changes the one with that id; anything not mentioned stays as it is."""
         parts = {k: body.get(k) or [] for k in ("alerts", "own", "remove")}
         ai = body.get("ai") or {}
-        if not isinstance(ai, dict) or not all(isinstance(v, list) for v in parts.values()) \
+        fan = body.get("fan") or {}
+        if not isinstance(ai, dict) or not isinstance(fan, dict) or not all(isinstance(v, list) for v in parts.values()) \
                 or not all(isinstance(a, dict) for a in parts["alerts"] + parts["own"]):
             raise ValueError("That isn't a list of changes.")
-        before = copy.deepcopy((self.changed, self.ai, self.ai_changed, self.own, self.waiting, self.sent))
+        before = copy.deepcopy((self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed, self.own,
+                                self.waiting, self.sent))
         try:
             for change in parts["alerts"]:
                 self._change(change)
             if ai:
                 self._change_ai(ai)
+            if fan:
+                self._change_fan(fan)
             for i in parts["remove"]:
                 self.own = [a for a in self.own if a["id"] != i]
                 self._forget(i)
@@ -177,9 +192,10 @@ class Alerts:
             except OSError as exc:
                 raise ValueError(f"The notifier couldn't save that: {exc.strerror}.")
         except ValueError:
-            self.changed, self.ai, self.ai_changed, self.own, self.waiting, self.sent = before
+            (self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed, self.own,
+             self.waiting, self.sent) = before
             raise
-        log.info("alerts changed: %s", {k: v for k, v in {**parts, "ai": ai}.items() if v})
+        log.info("alerts changed: %s", {k: v for k, v in {**parts, "ai": ai, "fan": fan}.items() if v})
 
     def _change(self, body):
         i = body.get("id")
@@ -195,6 +211,22 @@ class Alerts:
         if self.ai["sure"] < self.ai["warn"]:
             raise ValueError("The stronger alert can't be lower than the first.")
         self.ai_changed.update(change)
+
+    def _change_fan(self, body):
+        change = {}
+        if "on" in body:
+            change["on"] = _flag(body["on"])
+        for k, name in (("pla", "PLA"), ("petg", "PETG")):
+            if k in body:
+                change[k] = _whole(body[k], *FAN_LIMITS, f"{name}'s fan temperature")
+            if k + "_alert" in body:
+                change[k + "_alert"] = _whole(body[k + "_alert"], *FAN_LIMITS, f"{name}'s alert temperature")
+        fan = {**self.fan, **change}
+        for k, name in (("pla", "PLA"), ("petg", "PETG")):
+            if fan[k + "_alert"] <= fan[k]:
+                raise ValueError(f"{name}'s alert must be higher than when the fan comes on.")
+        self.fan = fan
+        self.fan_changed.update(change)
 
     def _put_own(self, body):
         alert, i = _clean(body), body.get("id")
