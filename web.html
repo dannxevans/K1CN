@@ -6,65 +6,180 @@
 <meta name="color-scheme" content="light dark">
 <title>Printer alerts</title>
 <style>
-:root { --bg:#f2f2f7; --card:#fff; --ink:#1c1c1e; --soft:#6a6a70; --line:#e3e3e8; --field:#f2f2f7; --edge:#8e8e93;
-  --blue:#0068d6; --on:#248a3d; --off:#8e8e93; --red:#c9251c; --amber:#a34b00; --amber-bg:#fff0e0 }
-@media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --ink:#f5f5f7; --soft:#a1a1a8; --line:#38383a;
-  --field:#2c2c2e; --edge:#7c7c82; --blue:#5aaeff; --on:#2fae4e; --off:#5b5b60; --red:#ff7a70; --amber:#ffb25a; --amber-bg:#3d2a12 } }
+:root { --bg:#f3f4f6; --card:#fff; --ink:#1a1c1f; --soft:#5f646c; --line:#e4e6ea; --field:#fff; --edge:#8b9099; --head:#f8f9fa;
+  --blue:#0062cc; --on:#1f8a3b; --off:#8b9099; --red:#c4231a; --amber:#9a4600; --amber-bg:#fdeedd; --track:#e1e4e8;
+  --s0:#d0342c; --s1:#1769c9; --s2:#1f8a3b; --s3:#c26a00 }
+@media (prefers-color-scheme: dark) { :root { --bg:#111214; --card:#1b1d20; --ink:#f0f1f3; --soft:#a2a7b0; --line:#2d3035;
+  --field:#131417; --edge:#6d727b; --head:#202226; --blue:#62aeff; --on:#2fa34d; --off:#565b63; --red:#ff7d73; --amber:#ffb566;
+  --amber-bg:#3a2914; --track:#33373d; --s0:#ee5d53; --s1:#4a97ec; --s2:#2fa34d; --s3:#e39a35 } }
 * { box-sizing:border-box }
-body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif }
-main { max-width:600px; margin:0 auto; padding:28px 16px calc(100px + env(safe-area-inset-bottom)) }
-header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:6px }
-h1 { font-size:30px; line-height:1.15; margin:0; letter-spacing:-.02em }
-#state { color:var(--soft); font-size:15px }
-h2 { font-size:20px; margin:28px 4px 8px; letter-spacing:-.01em }
-.card { background:var(--card); border-radius:14px; overflow:hidden }
-.row { display:flex; align-items:center; gap:12px; min-height:60px; padding:8px 14px }
-.row + .row, .row + form, form + .row { border-top:1px solid var(--line) }
+[hidden] { display:none !important }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif }
+h1, h2, h3, p { margin:0 }
+.wide { width:100%; max-width:1240px; margin:0 auto; padding-inline:max(32px, env(safe-area-inset-left)) }
+
+/* Along the top */
+#top { background:var(--card); border-bottom:1px solid var(--line) }
+#top .wide { display:flex; align-items:center; gap:14px; min-height:64px }
+h1 { font-size:21px; letter-spacing:-.01em }
+#state { display:flex; align-items:center; gap:7px; color:var(--soft) }
+#state::before { content:""; width:9px; height:9px; border-radius:50%; background:var(--off) }
+#state[data-is=printing]::before, #state[data-is=completed]::before { background:var(--on) }
+#state[data-is=paused]::before { background:var(--amber) }
+#state[data-is=error]::before, #state[data-is=offline]::before { background:var(--red) }
+#test { margin-left:auto }
+
+main { padding-block:24px 96px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden }
+
+/* The print */
+#live { display:flex; margin-bottom:24px }
+#print { flex:1; min-width:0; padding:16px 20px; display:grid; gap:10px; align-content:center }
+#print > div:first-child { display:flex; gap:16px; font-weight:600 }
+#file { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#bar { height:8px; border-radius:99px; background:var(--track); overflow:hidden }
+#bar div { height:100%; border-radius:99px; background:var(--on) }
+#figures { display:flex; margin:0 }
+#figures div { padding:14px 22px; border-left:1px solid var(--line); min-width:118px }
+#print[hidden] + #figures div:first-child { border-left:0 }
+dt { color:var(--soft); font-size:13px }
+dd { margin:0; font-size:21px; font-weight:600; letter-spacing:-.01em; font-variant-numeric:tabular-nums; white-space:nowrap }
+
+/* The settings */
+#page { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:24px; align-items:start }
+.side { display:grid; gap:24px }
+.title { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:52px; padding:6px 20px }
+h2 { font-size:17px }
+h3 { font-size:13px; font-weight:600; color:var(--soft); background:var(--head); padding:6px 20px; border-block:1px solid var(--line) }
+.row { display:flex; align-items:center; gap:14px; min-height:46px; padding:5px 20px }
+.row + .row, .title + .row, .row + form, form + .row, .title + form { border-top:1px solid var(--line) }
 .name { flex:1; min-width:0; overflow-wrap:anywhere }
-.name small { display:block; color:var(--soft); font-size:14px }
+.name small { display:block; color:var(--soft); font-size:13px }
+.none { color:var(--soft) }
+.limits { flex-wrap:wrap; gap:8px 14px; padding-block:9px }
+.limits input[type=number] { width:46px }
+.limits span { display:flex; align-items:center; gap:7px }
+
 button { font:inherit; color:var(--blue); background:none; border:0; padding:0; cursor:pointer }
 button:disabled { opacity:.45; cursor:default }
-button.name { text-align:left; color:var(--ink); min-height:44px }
-.chip { font-size:14px; min-height:44px; display:flex; align-items:center }
-.chip span { padding:4px 10px; border-radius:99px; border:1px solid var(--edge); color:var(--soft) }
+.plain, .main { min-height:34px; padding:0 14px; border-radius:8px; border:1px solid var(--edge); font-weight:500 }
+.main { background:var(--blue); border-color:var(--blue); color:var(--card); font-weight:600 }
+.text { min-height:34px; padding:0 4px }
+.red { color:var(--red) }
+.plain:hover:enabled, .chip:hover span { background:var(--head) }
+.text:hover { text-decoration:underline }
+.chip { font-size:13px; min-height:34px; display:flex; align-items:center }
+.chip span { padding:3px 10px; border-radius:99px; border:1px solid var(--edge); color:var(--soft) }
 .chip[aria-pressed=true] span { background:var(--amber-bg); border-color:transparent; color:var(--amber); font-weight:600 }
-.switch { width:51px; height:31px; border-radius:99px; background:var(--off); position:relative; flex:none; transition:background .15s }
-.switch::after { content:""; position:absolute; top:2px; left:2px; width:27px; height:27px; border-radius:50%; background:#fff; transition:transform .15s }
+.switch { width:42px; height:25px; border-radius:99px; background:var(--off); position:relative; flex:none; transition:background .15s }
+.switch::after { content:""; position:absolute; top:2px; left:2px; width:21px; height:21px; border-radius:50%; background:#fff; transition:transform .15s }
 .switch[aria-checked=true] { background:var(--on) }
-.switch[aria-checked=true]::after { transform:translateX(20px) }
+.switch[aria-checked=true]::after { transform:translateX(17px) }
 :focus-visible { outline:3px solid var(--blue); outline-offset:2px }
-input, select { font:inherit; color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:9px; min-height:44px; padding:6px 10px; max-width:100% }
-input[type=number] { width:76px; text-align:right }
-.sum input[type=number] { width:50px; padding:6px 8px; text-align:center }
-input[type=number] { appearance:textfield; -moz-appearance:textfield }
+input, select { font:inherit; color:var(--ink); background:var(--field); border:1px solid var(--edge); border-radius:8px; min-height:34px; padding:4px 10px; max-width:100% }
+input[type=number] { width:58px; padding-inline:6px; text-align:center; font-variant-numeric:tabular-nums; appearance:textfield; -moz-appearance:textfield }
 input::-webkit-inner-spin-button { display:none }
-.sum { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
-form { padding:14px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
-form label.wide { display:grid; gap:4px; font-size:14px; color:var(--soft) }
-form label.wide > * { font-size:17px; width:100% }
+input[aria-invalid=true] { border-color:var(--red); box-shadow:0 0 0 1px var(--red) }
+
+table { width:100%; border-collapse:collapse; border-top:1px solid var(--line) }
+th, td { padding:7px 6px; text-align:center; font-weight:400 }
+thead > tr > * { font-size:13px; font-weight:600; color:var(--soft); background:var(--head); border-bottom:1px solid var(--line) }
+tbody th { text-align:left }
+tr > :first-child { padding-left:20px }
+tr > :last-child { padding-right:20px }
+tbody tr + tr > * { border-top:1px solid var(--line) }
+
+/* The temperatures */
+#temps td, #temps thead th { text-align:right; font-variant-numeric:tabular-nums }
+#temps thead th:first-child { text-align:left }
+#temps td { white-space:nowrap }
+#temps tbody th svg { width:20px; height:20px; vertical-align:-4px; margin-right:10px }
+#chart { position:relative; border-top:1px solid var(--line); padding:14px 20px 12px }
+#chart > svg { display:block; width:100%; height:210px; touch-action:pan-y }
+#chart text { fill:var(--soft); font-size:12px; font-variant-numeric:tabular-nums }
+#chart .grid { stroke:var(--line) }
+#chart .cross { stroke:var(--edge) }
+#chart .was { fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round }
+#chart .aim { fill:none; stroke-width:1.5; stroke-dasharray:5 4 }
+#chart .under { stroke:none; opacity:.09 }
+#chart .dot { stroke:var(--card); stroke-width:2 }
+#tip { position:absolute; top:18px; pointer-events:none; background:var(--card); border:1px solid var(--edge); border-radius:8px; padding:7px 10px;
+  font-size:13px; display:grid; grid-template-columns:auto auto auto; gap:2px 8px; align-items:center; font-variant-numeric:tabular-nums; white-space:nowrap }
+#tip b { grid-column:1 / -1 }
+#tip i { width:10px; height:3px; border-radius:2px }
+#tip span:nth-of-type(even) { text-align:right }
+
+form { padding:16px 20px; display:grid; gap:14px }
 .line { display:flex; align-items:center; gap:10px }
 .line select { flex:1; min-width:0 }
+.line input[type=number] { width:76px }
 .unit { min-width:28px }
-.main { background:var(--blue); color:var(--card); font-weight:600; border-radius:10px; min-height:44px; padding:0 18px }
-.plain { min-height:44px; padding:0 8px }
-#add { padding:0 }
-.red { color:var(--red); margin-left:auto }
-#say { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px);
-  background:var(--ink); color:var(--bg); border-radius:12px; padding:11px 16px; font-size:15px }
+label { display:grid; gap:4px; font-size:13px; color:var(--soft) }
+label input { font-size:15px }
+.red { margin-left:auto }
+
+#say { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px);
+  background:var(--ink); color:var(--bg); border-radius:10px; padding:11px 16px }
 #say:empty { display:none }
+
+@media (max-width:1020px) {
+  #live { flex-direction:column }
+  #figures { border-top:1px solid var(--line) }
+  #print[hidden] + #figures { border-top:0 }
+  #figures div { flex:1 }
+  #figures div:first-child { border-left:0 }
+}
+@media (max-width:860px) {
+  #page { grid-template-columns:minmax(0,1fr) }
+}
+@media (max-width:560px) {
+  .wide { padding-inline:16px }
+  main { padding-block:16px 96px }
+  #live, #page, .side { gap:16px }
+  #live { margin-bottom:16px; gap:0 }
+  #figures { flex-wrap:wrap }
+  #figures div { flex:1 0 50%; min-width:0; padding:10px 16px }
+  #figures div:nth-child(odd) { border-left:0 }
+  #figures div:nth-child(n+3) { border-top:1px solid var(--line) }
+  #print, form { padding-inline:16px }
+  .title, .row, h3, #chart { padding-inline:16px }
+  .row { gap:12px }
+  tr > :first-child { padding-left:16px }
+  tr > :last-child { padding-right:12px }
+  th, td { padding-inline:3px }
+  td input[type=number] { width:50px }
+}
+/* A finger needs more room than a mouse, and an iPhone zooms in on any smaller type in a box */
+@media (pointer:coarse) {
+  body { font-size:17px }
+  input, select, label input { font-size:17px; min-height:44px }
+  .plain, .main, .text, .chip { min-height:44px }
+  .row { min-height:56px }
+  .switch { width:51px; height:31px }
+  .switch::after { width:27px; height:27px }
+  .switch[aria-checked=true]::after { transform:translateX(20px) }
+}
 @media (prefers-reduced-motion: reduce) { * { transition:none !important } }
 </style>
 </head>
 <body>
-<main>
-  <header><div><h1 id="title">Printer alerts</h1><div id="state">Loading…</div></div>
-    <button class="plain" id="test" hidden>Send test</button></header>
+<header id="top"><div class="wide"><h1 id="title">Printer alerts</h1><div id="state">Loading…</div>
+  <button class="plain" id="test" hidden>Send test</button></div></header>
+<main class="wide">
+  <section class="card" id="live" aria-label="The printer now" hidden>
+    <div id="print"><div><span id="file"></span><span id="percent"></span></div>
+      <div id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><div></div></div></div>
+    <dl id="figures"></dl>
+  </section>
   <div id="page"></div>
 </main>
 <div id="say" role="status" aria-live="polite"></div>
 <script>
 "use strict";
-let now = null, editing = null, timer;      // editing: null, "new" or the id of one of Danny's own alerts
+let now = null, timer;
+let editing = null, open = null;            // null, "new" or the id of one of Danny's own alerts, and its form
+let typed = {};                             // numbers the notifier refused, by the field's id, so they can be put right
+let sent = 0;                               // changes made here, so an answer from before one isn't shown after it
 const $ = id => document.getElementById(id);
 
 function el(tag, props = {}, ...children) {
@@ -81,11 +196,12 @@ function el(tag, props = {}, ...children) {
 function say(text) {
   $("say").textContent = text;
   clearTimeout(timer);
-  timer = setTimeout(() => $("say").textContent = "", 5000);
+  timer = setTimeout(() => $("say").textContent = "", 6000);
 }
 
 async function call(path, body) {
   let r, answer;
+  if (body) sent++;
   try {
     r = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     answer = await r.json();
@@ -108,6 +224,27 @@ const toggle = (label, on, set) => el("button", { type: "button", className: "sw
 const urgent = (label, on, set) => el("button", { type: "button", className: "chip", "aria-pressed": String(on),
   "aria-label": "Urgent: " + label, id: "urgent " + label, onclick: () => set(!on) }, el("span", {}, "Urgent"));
 
+// A number that's saved as soon as it's changed. `part` is "ai" or "fan", and `row` the numbers that go up together:
+// if one is refused they stay as typed, in red, and go together once the next one is changed.
+function number(part, row, key, label) {
+  return el("input", { type: "number", inputMode: "numeric", id: part + " " + key, "aria-label": label,
+    value: typed[part + " " + key] ?? now[part][key], "aria-invalid": String((part + " " + key) in typed),
+    onchange: async e => {
+      if (e.target.value === "") delete typed[e.target.id];
+      else typed[e.target.id] = e.target.value;
+      const mine = row.filter(k => (part + " " + k) in typed);
+      try {
+        if (mine.length) now = await call("alerts/" + part, Object.fromEntries(mine.map(k => [k, typed[part + " " + k]])));
+        mine.forEach(k => delete typed[part + " " + k]);
+      } catch (err) { say(err.message); }
+      for (const input of $("page").querySelectorAll("input[type=number][id]")) {      // not drawn afresh: the next one may be half typed
+        const [p, k] = input.id.split(" ");
+        input.setAttribute("aria-invalid", String(input.id in typed));
+        if (input === e.target || input !== document.activeElement) input.value = typed[input.id] ?? now[p][k];
+      }
+    } });
+}
+
 const builtIn = group => now.alerts.filter(a => a.group === group).map(a => el("div", { className: "row" },
   el("div", { className: "name" }, a.name),
   ...(a.on ? [urgent(a.name, a.urgent, v => change("alerts", { id: a.id, urgent: v }))] : []),
@@ -115,26 +252,120 @@ const builtIn = group => now.alerts.filter(a => a.group === group).map(a => el("
 
 function aiLimits() {
   if (!now.alerts.find(a => a.id === "ai_early").on) return [];
-  const box = (key, label) => el("input", { type: "number", inputMode: "numeric", value: now.ai[key], id: "ai " + key,
-    "aria-label": label, onchange: e => change("alerts/ai", { [key]: e.target.value }) });
-  return [
-    el("div", { className: "row" }, el("div", { className: "sum" }, "First at", box("warn", "First alert, percent"), "%")),
-    el("div", { className: "row" }, el("div", { className: "sum" }, "Seen", box("times", "Times"), "times in", box("minutes", "Minutes"), "min")),
-    el("div", { className: "row" }, el("div", { className: "sum" }, "Stronger at", box("sure", "Stronger alert, percent"), "%"))];
+  const scores = ["warn", "sure"];
+  return [el("div", { className: "row limits" },
+    el("span", {}, "First at", number("ai", scores, "warn", "First alert, percent"), "%"),
+    el("span", {}, "Seen", number("ai", ["times"], "times", "Times"), "times in", number("ai", ["minutes"], "minutes", "Minutes"), "min"),
+    el("span", {}, "Stronger at", number("ai", scores, "sure", "Stronger alert, percent"), "%"))];
 }
 
 function fan() {
-  const box = (key, label) => el("input", { type: "number", inputMode: "numeric", value: now.fan[key], id: "fan " + key,
-    "aria-label": label, onchange: e => change("alerts/fan", { [key]: e.target.value }) });
-  const row = (key, name) => el("div", { className: "row" }, el("div", { className: "sum" }, name + " over",
-    box(key, name + ": fan on over, °C"), "alert at", box(key + "_alert", name + ": alert at, °C"), "°C"));
-  return [el("div", { className: "row" }, el("div", { className: "name" }, "On when the chamber is warm"),
+  const names = ["Low", "Medium", "High", "Alert"];
+  const row = (label, ...keys) => el("tr", {}, el("th", { scope: "row" }, label),
+    ...names.map((n, i) => el("td", {}, ...(keys[i] ? [number("fan", keys, keys[i], `${label}, ${n}`)] : []))));
+  return [el("div", { className: "title" }, el("h2", {}, "Case fan"),
       toggle("Case fan", now.fan.on, v => change("alerts/fan", { on: v }))),
-    ...(now.fan.on ? [row("pla", "PLA"), row("petg", "PETG")] : [])];
+    ...(now.fan.on ? [el("table", {},
+      el("thead", {}, el("tr", {}, el("td"), ...names.map(n => el("th", { scope: "col" }, n)))),
+      el("tbody", {}, row("Speed %", "speed_low", "speed_mid", "speed_high"),
+        row("PLA °C", "pla_low", "pla_mid", "pla", "pla_alert"),
+        row("PETG °C", "petg_low", "petg_mid", "petg", "petg_alert")))] : [])];
+}
+
+// The temperatures: only to look at. The card stays the same one, so it can be brought up to date without the rest.
+const ICONS = {
+  flame: "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2Z",
+  fan: "M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12.5,2C17,2 17.11,5.57 14.75,6.75C13.76,7.24 13.32,8.29 13.13,9.22C13.61,9.42 14.03,9.73 14.35,10.13C18.05,8.13 22.03,8.92 22.03,12.5C22.03,17 18.46,17.1 17.28,14.73C16.78,13.74 15.72,13.3 14.79,13.11C14.59,13.59 14.28,14 13.88,14.34C15.87,18.03 15.08,22 11.5,22C7,22 6.91,18.42 9.27,17.24C10.25,16.75 10.69,15.71 10.89,14.79C10.4,14.59 9.97,14.27 9.65,13.87C5.96,15.85 2,15.07 2,11.5C2,7 5.56,6.89 6.74,9.26C7.24,10.25 8.29,10.68 9.22,10.87C9.41,10.39 9.73,9.97 10.14,9.65C8.15,5.96 8.94,2 12.5,2Z",
+  thermometer: "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z" };
+const LOOKS = { "Extruder": ["--s0", "flame"], "Heater bed": ["--s1", "flame"], "Main board": ["--s2", "fan"], "Case": ["--s3", "thermometer"] };
+const colour = s => `var(${LOOKS[s.name][0]})`;
+const degrees = v => v == null ? "–" : v.toFixed(1) + " °C";
+let heat = null, heatAt = 0, over = null;                    // over: how far across the chart the pointer is
+
+function svg(tag, props = {}, ...children) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  e.append(...children);
+  return e;
+}
+
+const temps = el("tbody"), chart = svg("svg", { role: "img", "aria-label": "Temperatures over the last ten minutes" });
+const tip = el("div", { id: "tip", hidden: true });
+const heatCard = el("section", { className: "card", id: "temps", hidden: true },
+  el("div", { className: "title" }, el("h2", {}, "Thermals")),
+  el("table", {}, el("thead", {}, el("tr", {}, ...["Name", "Power", "Actual", "Target"].map(n => el("th", { scope: "col" }, n)))), temps),
+  el("div", { id: "chart" }, chart, tip));
+chart.addEventListener("pointermove", e => { over = e.clientX - chart.getBoundingClientRect().left; plot(); });
+for (const gone of ["pointerleave", "pointercancel"]) chart.addEventListener(gone, () => { over = null; plot(); });
+new ResizeObserver(() => plot()).observe(chart);
+
+function plot() {
+  const wide = chart.clientWidth, high = chart.clientHeight;
+  if (!heat || !wide) return;
+  const left = 32, right = wide - 6, top = 8, bottom = high - 22, span = 600;
+  const top_t = Math.max(50, ...heat.sensors.flatMap(s => [...s.temperatures, ...s.targets])) * 1.04;
+  const x = s => right + s / span * (right - left), y = t => bottom - t / top_t * (bottom - top);
+  const time = (s, more) => new Date((heat.at + s) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...more });
+  const parts = [];
+  for (let t = 0; t <= top_t; t += top_t > 120 ? 50 : 25)
+    parts.push(svg("line", { class: "grid", x1: left, x2: right, y1: y(t), y2: y(t) }), svg("text", { x: left - 7, y: y(t) + 4, "text-anchor": "end" }, t));
+  const minutes = (right - left) / 10 < 46 ? 2 : 1;
+  for (let m = Math.floor(heat.at / 60); m * 60 > heat.at - span; m--)
+    if (m % minutes === 0 && x(m * 60 - heat.at) > left + 14 && x(m * 60 - heat.at) < right - 12)
+      parts.push(svg("text", { x: x(m * 60 - heat.at), y: high - 4, "text-anchor": "middle" }, time(m * 60 - heat.at)));
+  // A line stops where there's no reading, and starts again after it
+  const runs = values => values.reduce((all, v, i) => {
+    if (v == null) all.push([]); else all.at(-1).push([x(heat.seconds[i]), y(v)]);
+    return all; }, [[]]).filter(r => r.length);
+  const line = r => "M" + r.map(p => p.map(n => n.toFixed(1)).join(" ")).join("L");
+  for (const s of heat.sensors) for (const r of runs(s.temperatures))
+    parts.push(svg("path", { class: "under", d: `${line(r)}L${r.at(-1)[0].toFixed(1)} ${bottom}L${r[0][0].toFixed(1)} ${bottom}Z`, style: "fill:" + colour(s) }));
+  for (const s of heat.sensors) for (const r of runs(s.targets)) parts.push(svg("path", { class: "aim", d: line(r), style: "stroke:" + colour(s) }));
+  for (const s of heat.sensors) for (const r of runs(s.temperatures)) parts.push(svg("path", { class: "was", d: line(r), style: "stroke:" + colour(s) }));
+
+  tip.hidden = over == null;
+  if (over != null) {
+    let i = 0;
+    heat.seconds.forEach((s, j) => { if (Math.abs(x(s) - over) < Math.abs(x(heat.seconds[i]) - over)) i = j; });
+    const at = x(heat.seconds[i]);
+    parts.push(svg("line", { class: "cross", x1: at, x2: at, y1: top, y2: bottom }));
+    for (const s of heat.sensors) if (s.temperatures[i] != null)
+      parts.push(svg("circle", { class: "dot", cx: at, cy: y(s.temperatures[i]), r: 5, style: "fill:" + colour(s) }));
+    tip.replaceChildren(el("b", {}, time(heat.seconds[i], { second: "2-digit" })), ...heat.sensors.flatMap(s =>
+      [el("i", { style: "background:" + colour(s) }), el("span", {}, s.name), el("span", {}, degrees(s.temperatures[i]))]));
+    const edge = chart.getBoundingClientRect().left - chart.parentNode.getBoundingClientRect().left + at;
+    tip.style.left = (at + 14 + tip.offsetWidth > right ? edge - 14 - tip.offsetWidth : edge + 14) + "px";
+  }
+  chart.replaceChildren(...parts);
+}
+
+async function thermals() {
+  if (document.hidden) return;                               // nobody's looking, so leave the printer alone
+  try { heat = await call("thermals"); heatAt = Date.now(); } catch { if (Date.now() - heatAt > 20000) heat = null; }
+  heatCard.hidden = !heat?.sensors.length;
+  if (heatCard.hidden) return;
+  temps.replaceChildren(...heat.sensors.map(s => el("tr", {},
+    el("th", { scope: "row" }, svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", style: "fill:" + colour(s) }, svg("path", { d: ICONS[LOOKS[s.name][1]] })), s.name),
+    el("td", {}, s.power == null ? "" : s.power + " %"), el("td", {}, degrees(s.actual)),
+    el("td", {}, s.target == null ? s.name === "Case" ? "" : "Off" : s.target + " °C"))));
+  plot();
 }
 
 const kindOf = id => now.kinds.find(k => k.id === id);
 const words = a => { const k = kindOf(a.kind); return `${k.label} ${a.value}${k.unit === "%" ? " %" : k.unit ? " " + k.unit : ""}`; };
+
+function edit(a) {
+  editing = a.id || "new";
+  open = form(a);
+  draw();
+  open.querySelector("select").focus();
+}
+function close() {
+  const back = "edit " + editing;
+  editing = open = null;
+  draw();
+  ($(back) || $("add")).focus();
+}
 
 function form(a) {
   const kind = el("select", { "aria-label": "When" }, ...now.kinds.map(k => el("option", { value: k.id }, k.label)));
@@ -148,46 +379,65 @@ function form(a) {
   kind.value = a.kind || now.kinds[0].id;
   kind.addEventListener("change", () => fit());
   fit(a.value);
-  const close = () => { editing = null; };
-  return el("form", { onsubmit: e => { e.preventDefault();
-      call("alerts/own", { ...(a.id && { id: a.id }), kind: kind.value, value: value.value, name: name.value, urgent: loud, on: a.on ?? true })
-        .then(r => { now = r; close(); draw(); }, err => say(err.message)); } },
+  const finish = (path, body) => call(path, body).then(r => { now = r; close(); }, err => say(err.message));
+  return el("form", { onkeydown: e => { if (e.key === "Escape") close(); },
+      onsubmit: e => { e.preventDefault();
+        const on = now.own.find(o => o.id === a.id)?.on ?? true;
+        finish("alerts/own", { ...(a.id && { id: a.id }), kind: kind.value, value: value.value, name: name.value, urgent: loud, on }); } },
     el("div", { className: "line" }, kind, value, unit),
-    el("label", { className: "wide" }, "Name (optional)", name),
+    el("label", {}, "Name (optional)", name),
     el("div", { className: "line" }, el("button", { type: "submit", className: "main" }, a.id ? "Save" : "Add"),
-      el("button", { type: "button", className: "plain", onclick: () => { close(); draw(); } }, "Cancel"), chip,
-      ...(a.id ? [el("button", { type: "button", className: "plain red",
-        onclick: () => change("alerts/remove", { id: a.id }, close) }, "Delete")] : [])));
+      el("button", { type: "button", className: "plain", onclick: close }, "Cancel"), chip,
+      ...(a.id ? [el("button", { type: "button", className: "text red",
+        onclick: () => finish("alerts/remove", { id: a.id }) }, "Delete")] : [])));
 }
 
 function own() {
-  const rows = now.own.map(a => editing === a.id ? form(a) : el("div", { className: "row" },
-    el("button", { type: "button", className: "name", id: "own " + a.id, "aria-label": "Edit " + (a.name || words(a)), onclick: () => { editing = a.id; draw(); } },
-      a.name || words(a), ...(a.name ? [el("small", {}, words(a))] : [])),
+  const rows = now.own.map(a => editing === a.id ? open : el("div", { className: "row" },
+    el("div", { className: "name" }, a.name || words(a), ...(a.name ? [el("small", {}, words(a))] : [])),
+    el("button", { type: "button", className: "text", id: "edit " + a.id, "aria-label": "Edit " + (a.name || words(a)), onclick: () => edit(a) }, "Edit"),
     ...(a.on ? [urgent(a.name || words(a), a.urgent, v => change("alerts/own", { ...a, urgent: v }))] : []),
     toggle(a.name || words(a), a.on, v => change("alerts/own", { ...a, on: v }))));
-  rows.push(editing === "new" ? form({}) : el("div", { className: "row" },
-    el("button", { type: "button", className: "plain", id: "add", onclick: () => { editing = "new"; draw(); } }, "Add alert")));
-  return rows;
+  if (editing === "new") rows.push(open);
+  else if (!rows.length) rows.push(el("div", { className: "row none" }, "None yet"));
+  return [el("div", { className: "title" }, el("h2", {}, "Your alerts"),
+    el("button", { type: "button", className: "plain", id: "add", disabled: editing === "new", onclick: () => edit({}) }, "Add alert")), ...rows];
 }
 
 const JOBS = { printing: "Printing", paused: "Paused", processing: "Getting ready", completed: "Finished", stopped: "Stopped", error: "Error", idle: "Idle" };
 function heading() {
   document.title = $("title").textContent = now.printer + " alerts";
   $("state").textContent = now.connected ? JOBS[now.job] || "Idle" : "Printer offline";
+  $("state").dataset.is = now.connected ? now.job : "offline";
   $("test").hidden = !now.iphones;
+
+  const live = now.live, print = live.print, figures = [];
+  if (print) {
+    $("file").textContent = $("file").title = print.file;
+    $("percent").textContent = print.progress + " %";
+    $("bar").setAttribute("aria-valuenow", print.progress);
+    $("bar").firstChild.style.width = print.progress + "%";
+    const h = Math.floor(print.minutes_left / 60), m = print.minutes_left % 60;
+    figures.push(["Time left", print.minutes_left == null ? "–" : h ? `${h} h ${m} min` : `${m} min`],
+      ["Layer", print.layer == null ? "–" : print.layers ? `${print.layer} / ${print.layers}` : print.layer]);
+  }
+  if (live.chamber != null) figures.push(["Chamber", live.chamber + " °C"]);
+  if (live.fan != null) figures.push(["Case fan", live.fan ? live.fan + " %" : "Off"]);
+  $("print").hidden = !print;
+  $("figures").replaceChildren(...figures.map(([name, value]) => el("div", {}, el("dt", {}, name), el("dd", {}, value))));
+  $("live").hidden = !now.connected || !figures.length;
 }
 
 function draw() {
   if (!now) return;
   heading();
   const focus = document.activeElement?.id;
-  const section = (title, rows) => [el("h2", {}, title), el("div", { className: "card" }, ...rows)];
-  $("page").replaceChildren(...section("Prints", builtIn("print")), ...section("Creality AI", builtIn("ai")),
-    ...section("Early warning", [...builtIn("early"), ...aiLimits()]),
-    ...section("Case fan", fan()), ...section("Your alerts", own()));
-  if (editing && !/^(ai|fan) /.test(focus)) $("page").querySelector("form select")?.focus();
-  else if (focus) $(focus)?.focus();
+  const card = (...rows) => el("section", { className: "card" }, ...rows);
+  $("page").replaceChildren(
+    card(el("div", { className: "title" }, el("h2", {}, "Alerts")), el("h3", {}, "Prints"), ...builtIn("print"),
+      el("h3", {}, "Creality AI"), ...builtIn("ai"), el("h3", {}, "Early warning"), ...builtIn("early"), ...aiLimits()),
+    el("div", { className: "side" }, heatCard, card(...fan()), card(...own())));
+  if (focus) $(focus)?.focus();
 }
 
 $("test").addEventListener("click", async e => {
@@ -196,15 +446,23 @@ $("test").addEventListener("click", async e => {
   e.target.disabled = false;
 });
 
-async function refresh(first) {
+const settings = a => JSON.stringify([a.alerts, a.ai, a.fan, a.own]);
+async function refresh() {
+  const before = sent;
   try {
     const fresh = await call("alerts");
-    if (first || !now) { now = fresh; draw(); }
-    else { now.connected = fresh.connected; now.job = fresh.job; now.iphones = fresh.iphones; heading(); }
-  } catch (e) { $("state").textContent = e.message; }
+    if (sent !== before) return;
+    const same = now && settings(now) === settings(fresh);
+    const busy = editing || Object.keys(typed).length || $("page").contains(document.activeElement) && document.activeElement.matches("input, select");
+    if (same || !now || !busy) now = fresh;
+    else for (const k of ["connected", "job", "iphones", "live"]) now[k] = fresh[k];
+    if ($("page").firstChild && (same || busy)) heading(); else draw();
+  } catch (e) { $("state").textContent = e.message; $("state").dataset.is = "offline"; }
 }
-refresh(true);
-setInterval(refresh, 10000);
+refresh();
+thermals();
+setInterval(() => { refresh(); thermals(); }, 5000);
+document.addEventListener("visibilitychange", thermals);
 </script>
 </body>
 </html>

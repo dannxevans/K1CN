@@ -41,9 +41,15 @@ KINDS = {
     "bed_below": ("Print over and bed down to", "°C", 20, 90, 35),
 }
 AI_LIMITS = {"warn": (1, 99), "sure": (1, 99), "times": (1, 5), "minutes": (1, 60)}
-# When the case fan comes on for a warm chamber, and when it's too warm even so (°C)
-FAN = {"on": True, "pla": 35, "pla_alert": 40, "petg": 40, "petg_alert": 45}
-FAN_LIMITS = (25, 70)
+# The case fan's three speeds (%), and for each filament the chamber temperature (°C) each one starts from, with the
+# fastest under the filament's own name, and the one that's too warm even so
+FAN = {"on": True, "speed_low": 20, "speed_mid": 50, "speed_high": 100,
+       "pla_low": 33, "pla_mid": 38, "pla": 40, "pla_alert": 42,
+       "petg_low": 38, "petg_mid": 44, "petg": 46, "petg_alert": 48}
+# What has to go up from left to right, and the lowest and highest each can be
+FAN_ROWS = {"The fan speed": (("speed_low", "speed_mid", "speed_high"), 10, 100),
+            "PLA's temperature": (("pla_low", "pla_mid", "pla", "pla_alert"), 25, 70),
+            "PETG's temperature": (("petg_low", "petg_mid", "petg", "petg_alert"), 25, 70)}
 MOST = 30                  # own alerts
 CHAMBER_REARM = 3          # degrees the chamber must drop before its alert can go again
 
@@ -104,7 +110,7 @@ class Alerts:
             for k, v in (saved.get("ai") or {}).items():
                 if k in AI_LIMITS:
                     self.ai_changed[k] = _whole(v, *AI_LIMITS[k], k)
-            self._change_fan(saved.get("fan") or {})
+            self._load_fan(saved.get("fan") or {})
             for a in (saved.get("own") or [])[:MOST]:
                 self.own.append({"id": str(a["id"]), **_clean(a)})
         except FileNotFoundError:
@@ -112,6 +118,13 @@ class Alerts:
         except (ValueError, AttributeError, TypeError, KeyError) as exc:
             log.warning("%s isn't all readable (%s); the rest is as it was set up", self.path, exc)
         self.ai.update(self.ai_changed)
+
+    def _load_fan(self, saved):
+        try:
+            self._change_fan(saved)
+        except ValueError as exc:         # such as temperatures saved when the fan had only one speed
+            log.warning("the case fan's saved settings don't fit (%s); using the usual ones", exc)
+            self._change_fan({k: v for k, v in saved.items() if k == "on"})
 
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
@@ -160,7 +173,7 @@ class Alerts:
     def apply(self, body):
         """Saves any number of changes at once, or none of them if one is refused:
         {"alerts": [{id, on?, urgent?}], "ai": {warn?, sure?, times?, minutes?},
-         "fan": {on?, pla?, pla_alert?, petg?, petg_alert?}, "own": [{id?, kind, value, name, urgent, on}],
+         "fan": {any of FAN}, "own": [{id?, kind, value, name, urgent, on}],
          "remove": [id]}. "own" adds an alert, or changes the one with that id; anything not mentioned stays as it is."""
         parts = {k: body.get(k) or [] for k in ("alerts", "own", "remove")}
         ai = body.get("ai") or {}
@@ -213,18 +226,13 @@ class Alerts:
         self.ai_changed.update(change)
 
     def _change_fan(self, body):
-        change = {}
-        if "on" in body:
-            change["on"] = _flag(body["on"])
-        for k, name in (("pla", "PLA"), ("petg", "PETG")):
-            if k in body:
-                change[k] = _whole(body[k], *FAN_LIMITS, f"{name}'s fan temperature")
-            if k + "_alert" in body:
-                change[k + "_alert"] = _whole(body[k + "_alert"], *FAN_LIMITS, f"{name}'s alert temperature")
+        change = {"on": _flag(body["on"])} if "on" in body else {}
+        for name, (keys, low, high) in FAN_ROWS.items():
+            change.update({k: _whole(body[k], low, high, name) for k in keys if k in body})
         fan = {**self.fan, **change}
-        for k, name in (("pla", "PLA"), ("petg", "PETG")):
-            if fan[k + "_alert"] <= fan[k]:
-                raise ValueError(f"{name}'s alert must be higher than when the fan comes on.")
+        for name, (keys, _, _) in FAN_ROWS.items():
+            if any(fan[a] >= fan[b] for a, b in zip(keys, keys[1:])):
+                raise ValueError(f"{name}s must each be higher than the one before.")
         self.fan = fan
         self.fan_changed.update(change)
 

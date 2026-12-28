@@ -8,21 +8,25 @@ GET  /rules         the running print's layer rules        } only for an iPhone 
 POST /rules         {file, kind, layer, until?, percent?}  } named by its push token in the
 POST /rules/remove  {id}                                   } X-TDX-Device header
 GET  /              the alerts page (web.html)
+GET  /thermals      the temperatures and the last ten minutes of them, for that page
 GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and,
-POST /alerts        {id, on?, urgent?}                     } on the printer, only when the case fan comes on, so they
+POST /alerts        {id, on?, urgent?}                     } on the printer, only the case fan's speed, so they
 POST /alerts/ai     {warn?, sure?, times?, minutes?}       } need no registration, only JSON from the page itself:
-POST /alerts/fan    {on?, pla?, pla_alert?, petg?, petg_alert?}  } other websites can't reach them through a browser.
+POST /alerts/fan    {any of FAN in alerts.py}              } other websites can't reach them through a browser.
 POST /alerts/own    {id?, kind, value, name, urgent, on}   }
 POST /alerts/remove {id}                                   }
 POST /alerts/save   {alerts?, ai?, fan?, own?, remove?}    } TDX's Save: every change at once, or none
 POST /alerts/test                                          }
 Errors come back as {"error": "..."} so TDX can show them.
 """
+import asyncio
 import json
 import logging
 import os
 
 from aiohttp import web
+
+from push import content_state, num, seconds_left
 
 log = logging.getLogger("k1c-notify")
 
@@ -42,6 +46,22 @@ async def _body(request):
     if not isinstance(body, dict):
         raise web.HTTPBadRequest(text=json.dumps({"error": "Send a JSON object."}), content_type="application/json")
     return body
+
+
+def live(d, job):
+    """What the printer is doing, for the top of the alerts page."""
+    def whole(v):
+        v = num(v)
+        return None if v is None else round(v)
+
+    now = {"chamber": whole(d.get("boxTemp")), "fan": whole(d.get("caseFanPct")), "print": None}
+    if job in ("printing", "paused"):
+        state, left = content_state(d, job), seconds_left(d)
+        now["print"] = {"file": str(d.get("printFileName") or "").rsplit("/", 1)[-1].removesuffix(".gcode"),
+                        "progress": round(state["progress"] * 100), "layer": state.get("layer"),
+                        "layers": state.get("totalLayers"),
+                        "minutes_left": round(left / 60) if left and left > 0 else None}
+    return now
 
 
 def make_app(push, printer_name, watcher=None):
@@ -126,6 +146,7 @@ def make_app(push, printer_name, watcher=None):
     def alerts_now():
         d, job = watcher.status()
         return web.json_response({"printer": printer_name, "connected": watcher.ws is not None, "job": job,
+                                  "live": live(d, job),
                                   "iphones": len(devices.all) if push.apns else 0, **alerts().listing()})
 
     async def page(request):
@@ -137,6 +158,16 @@ def make_app(push, printer_name, watcher=None):
     async def get_alerts(request):
         alerts()
         return alerts_now()
+
+    async def get_thermals(request):
+        if watcher is None:
+            return _error(503, "The notifier isn't watching a printer.")
+        try:
+            return web.json_response(await asyncio.to_thread(watcher.thermals.listing,
+                                                             watcher.fan.aim(*watcher.status())))
+        except (OSError, ValueError) as exc:
+            log.debug("no temperatures: %s", exc)
+            return _error(502, "The printer isn't answering.")
 
     def changes(apply):
         async def handler(request):
@@ -165,7 +196,7 @@ def make_app(push, printer_name, watcher=None):
     app.add_routes([web.post("/register", register), web.post("/unregister", unregister),
                     web.post("/test", test), web.get("/health", health),
                     web.get("/rules", rules), web.post("/rules", add_rule), web.post("/rules/remove", remove_rule),
-                    web.get("/", page), web.get("/alerts", get_alerts),
+                    web.get("/", page), web.get("/alerts", get_alerts), web.get("/thermals", get_thermals),
                     web.post("/alerts", changes(lambda a, body: a.change(body))),
                     web.post("/alerts/ai", changes(lambda a, body: a.change_ai(body))),
                     web.post("/alerts/fan", changes(lambda a, body: a.change_fan(body))),

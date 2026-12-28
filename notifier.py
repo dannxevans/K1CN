@@ -25,6 +25,7 @@ import chamber
 import push as apple
 import rules as layer_rules
 import server
+import thermals
 
 PRINTER_HOST = os.environ["PRINTER_HOST"]
 NTFY_SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
@@ -209,6 +210,7 @@ class Watcher:
         self.ws = None            # the printer connection, for the layer rules' commands
         self.alerts = alerts.Alerts(NOTIFY_ON, AI_WATCH, AI_WARN_AT, AI_SURE_AT)
         self.fan = chamber.Fan(PRINTER_HOST)
+        self.thermals = thermals.Thermals(PRINTER_HOST)
         self.ai_warnings = ai.Warnings()
 
     async def alert(self, which, title, message, priority, tags):

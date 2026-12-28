@@ -244,6 +244,7 @@ async def test_page_and_its_changes(client):
     assert now["printer"] == "K1C" and not now["connected"] and len(now["alerts"]) == len(alerts.BUILT_IN)
     now = await (await client.post("/alerts", json={"id": "started", "on": True})).json()
     assert next(a for a in now["alerts"] if a["id"] == "started")["on"]
+    assert now["live"] == {"chamber": None, "fan": None, "print": None}
     now = await (await client.post("/alerts/ai", json={"warn": 62})).json()
     assert now["ai"]["warn"] == 62
     now = await (await client.post("/alerts/own", json={"kind": "layer", "value": 2})).json()
@@ -252,6 +253,15 @@ async def test_page_and_its_changes(client):
     now = await (await client.post("/alerts/save", json={"alerts": [{"id": "started", "on": False}],
                                                          "own": [{"kind": "layer", "value": 4}]})).json()
     assert now["own"][0]["value"] == 4 and not next(a for a in now["alerts"] if a["id"] == "started")["on"]
+
+
+def test_live_figures_for_the_page():
+    d = {"printFileName": "/usr/data/printer_data/gcodes/Mould half A.gcode", "printProgress": 12, "layer": 30,
+         "TotalLayer": 210, "printLeftTime": 7260, "boxTemp": 41.95, "caseFanPct": 20}
+    assert server.live(d, "printing") == {"chamber": 42, "fan": 20, "print": {
+        "file": "Mould half A", "progress": 12, "layer": 30, "layers": 210, "minutes_left": 121}}
+    assert server.live(d, "completed") == {"chamber": 42, "fan": 20, "print": None}
+    assert server.live({}, "paused")["print"]["minutes_left"] is None
 
 
 async def test_refusals(client):

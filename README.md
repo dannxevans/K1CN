@@ -68,7 +68,8 @@ Start any print and press **Pause** on the printer screen: you should get
 change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up again.
 
 ## Alerts page
-Open `http://<unraid-ip>:8099` in a browser on the home network to turn each
+Open `http://<unraid-ip>:8099` in a browser on the home network to see how the
+print is getting on and the printer's temperatures over the last ten minutes, turn each
 alert on or off, choose which are urgent (they break through a Focus), set how
 sure Creality AI must be, and add alerts of your own: progress, layer, time left,
 a long pause, chamber temperature, bed cooled after a print. Changes apply at once and are kept in `alerts.json`
@@ -121,18 +122,23 @@ To try it without a printer: `python tools/fake_printer.py`, then
 `python tools/run_local.py <simulator UDID>`, and open http://127.0.0.1:7125/.
 
 ## Case fan
-While PLA or PETG prints, the notifier turns the case fan on full once the chamber gets too warm, and
-sends an alert if it keeps warming up with the fan on:
+While PLA or PETG prints, the notifier sets the case fan's speed by how warm the chamber is, and sends an alert if
+it's too warm even with the fan at its fastest:
 
-| | Fan on over | Alert at |
-|---|---|---|
-| PLA | 35 °C | 40 °C |
-| PETG | 40 °C | 45 °C |
+| | Fan | PLA | PETG |
+|---|---|---|---|
+| Low | 20 % | from 33 °C | from 38 °C |
+| Medium | 50 % | from 38 °C | from 44 °C |
+| High | 100 % | from 40 °C | from 46 °C |
+| Alert | | 42 °C | 48 °C |
 
-The switch and all four temperatures are on the alerts page and in TDX. It goes by the filament the print really uses,
-from Moonraker on port 7125; a print with both follows PLA's temperatures, and one with anything else is left alone.
-The fan stays on until the print's own file turns it off. If you turn it down, it's left down for that print. One
-that's off after a pause is turned back on, as the printer may have done that itself.
+The switch, the speeds and the temperatures are on the alerts page and in TDX. The fan speeds up as soon as the chamber
+gets to a step and slows down once it's 2 °C below that step. The alert waits until the fan has had five minutes.
+
+It goes by the filament the print really uses, from Moonraker on port 7125; a print with both follows PLA's
+temperatures, and one with anything else is left alone. If the print's file puts the fan on full as it starts, it's
+turned down to match. After that, if you change the fan yourself it's left alone for the rest of that print. One that's
+off after a pause is put back, as the printer may have done that itself. The fan is turned off when the print is over.
 
 ## Layer rules
 While a print runs, TDX's Printer page can set rules for it, which the notifier
