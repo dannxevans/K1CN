@@ -22,6 +22,7 @@ import websockets
 import ai
 import alerts
 import chamber
+import overnight
 import push as apple
 import rules as layer_rules
 import server
@@ -212,6 +213,8 @@ class Watcher:
         self.fan = chamber.Fan(PRINTER_HOST)
         self.thermals = thermals.Thermals(PRINTER_HOST)
         self.ai_warnings = ai.Warnings()
+        self.overnight = overnight.Overnight()
+        self.resumes = 0          # times this has seen a paused print carry on
 
     async def alert(self, which, title, message, priority, tags):
         """One of the built-in alerts, if it's on."""
@@ -237,6 +240,8 @@ class Watcher:
                 log.info("frame %s", json.dumps(changed, default=str))
 
         now = job_state(d)
+        if now == "printing" != self.last and self.was_paused:
+            self.resumes += 1          # before anything here waits, so read_ai never takes older scores as new
         if now in ("printing", "paused", "processing") and d.get("printFileName"):
             self.job = dict(d)
         elif now == "idle" and self.last in ("printing", "paused", "processing") and self.job:
@@ -254,6 +259,7 @@ class Watcher:
         await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
         await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
         await self.fan.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME, self.alerts.fan)
+        self.overnight.on_status(d, now)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
             self.was_paused = now == "paused"
@@ -307,7 +313,7 @@ class Watcher:
             await self.alert("started", f"{PRINTER_NAME} started", f"{name} {left}".strip(), 2, "printer")
         elif now == "completed":
             await self.alert("completed", f"{PRINTER_NAME}: print finished", f"{name} is done.", 3, "white_check_mark")
-        elif now == "stopped" and prev in ("printing", "paused"):
+        elif now == "stopped" and prev in ("printing", "paused") and not self.overnight.is_ours(d):
             await self.alert("stopped", f"{PRINTER_NAME}: print stopped",
                              f"{name} was stopped at {layer or 'an unknown layer'}.", 4, "stop_sign")
 
@@ -339,9 +345,20 @@ class Watcher:
             await self.alert("ai_warning", f"{PRINTER_NAME}: {ai.CODES[int(code)][1]}", ai.sentence(code), 3, "eyes")
 
     async def ai_scores(self, found):
-        """Creality AI's suspicions from its log, before it would pause: at most two alerts a print."""
+        """Creality AI's suspicions from its log. During the overnight hours one it's sure of stops the print;
+        otherwise there are at most two alerts a print, before the AI would pause it itself."""
         d = self.data
-        if job_state(d) != "printing" or not found:
+        job = job_state(d)
+        if job not in ("printing", "paused") or not found:
+            return
+        score = self.overnight.due(d, found, self.alerts.overnight)
+        if score is not None:
+            name, layer = job_name(d), layer_text(d)
+            await self.overnight.stop(score, self.status, self.send, notify, name,
+                                      f"{name} at {layer}" if layer else name, PRINTER_NAME,
+                                      self.alerts.priority("stopped", 4))
+            return
+        if job != "printing":
             return
         key = f"{d.get('printFileName')}@{int(num(d.get('printStartTime')) or 0)}"
         limits = self.alerts.ai
@@ -363,21 +380,40 @@ class Watcher:
 
 
 async def watch_ai(w):
-    """Reads Creality AI's log once a minute while a print is printing, for its early suspicions."""
+    """Reads Creality AI's log once a minute while a print is printing, for its suspicions."""
     reader = ai.Log(PRINTER_HOST)
+    following = None
     while True:
         await asyncio.sleep(AI_POLL_SECS)
-        if job_state(w.data) != "printing" or not w.alerts.on("ai_early"):
-            reader.offset = None        # start from the end of the log when the next print runs
-            continue
-        try:
-            found = await asyncio.to_thread(reader.read)
-        except Exception as exc:
-            log.info("couldn't read Creality AI's log (%s)", exc)
-            continue
-        if found:
-            log.info("Creality AI suspicions: %s", ", ".join(f"{s:.2f}" for s in found))
+        following = await read_ai(w, reader, following)
+
+
+async def read_ai(w, reader, following):
+    """One look at the log. `following` is the stretch of printing the last look was in; the one this was in comes back.
+
+    Scores only ever count for the stretch they came in: a new print, or one you resumed after looking at it, starts
+    from the end of the log. When the AI has just paused the print itself, the scores it did that for are still read."""
+    def stretch():
+        return (*overnight.print_of(w.data), w.resumes)
+
+    now, job = stretch(), job_state(w.data)
+    wanted = w.alerts.on("ai_early") or w.overnight.watching(w.data, w.alerts.overnight)
+    just_paused = job == "paused" and ai.kind(error_code(w.data)) == ai.PAUSE and following == now
+    if not wanted or not (job == "printing" or just_paused):
+        reader.offset = None
+        return None
+    if now != following:
+        reader.offset, reader.rest = None, b""
+    try:
+        found = await asyncio.to_thread(reader.read)
+    except Exception as exc:
+        log.info("couldn't read Creality AI's log (%s)", exc)
+        return now
+    if found:
+        log.info("Creality AI suspicions: %s", ", ".join(f"{s:.2f}" for s in found))
+    if stretch() == now:
         await w.ai_scores(found)
+    return now if job == "printing" else None
 
 
 # ---------------------------------------------------------- WebSocket -----

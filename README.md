@@ -75,8 +75,8 @@ sure Creality AI must be, and add alerts of your own: progress, layer, time left
 a long pause, chamber temperature, bed cooled after a print. Changes apply at once and are kept in `alerts.json`
 in the data folder. What is changed there wins over `NOTIFY_ON`, `AI_WATCH`,
 `AI_WARN_AT` and `AI_SURE_AT` below; the rest still follows them. The page has no
-login, so don't open the port to the internet. The case fan's settings are the only ones there that change anything
-on the printer. TDX has the same settings under
+login, so don't open the port to the internet. The case fan's settings and
+Auto AI Management are the only ones there that change anything on the printer. TDX has the same settings under
 Settings > Notifications.
 
 ## Settings (.env)
@@ -121,6 +121,17 @@ high one are ignored, as good prints have those too.
 To try it without a printer: `python tools/fake_printer.py`, then
 `python tools/run_local.py <simulator UDID>`, and open http://127.0.0.1:7125/.
 
+## Auto AI Management
+Between the hours you set, a print Creality AI is sure has failed is stopped, and an alert says how sure it was. It's off
+until you turn it on, on the alerts page or in TDX; it starts as 22:00 to 07:00 and 75 % sure. One score that high is
+enough. If the printer doesn't stop after three tries, an urgent alert says so.
+
+Print management on TDX's Printer page can set the running print to Off or Stop, whatever the switch says. The hours and
+how sure the AI must be are the same for every print, and the next print goes back to the switch. It works with early
+warnings off too, but Creality AI's own checks have to be on.
+
+The hours are in the time zone of the browser or iPhone that last set them.
+
 ## Case fan
 While PLA or PETG prints, the notifier sets the case fan's speed by how warm the chamber is, and sends an alert if
 it's too warm even with the fan at its fastest:
@@ -141,8 +152,8 @@ turned down to match. After that, if you change the fan yourself it's left alone
 off after a pause is put back, as the printer may have done that itself. The fan is turned off when the print is over.
 
 ## Layer rules
-While a print runs, TDX's Printer page can set rules for it, which the notifier
-carries out, so they work with TDX closed:
+While a print runs, Print management on TDX's Printer page can set rules for it,
+which the notifier carries out, so they work with TDX closed:
 - **Alert** at a layer: a push to every registered iPhone when that layer starts.
 - **Pause** at a layer: pauses the print a second or two after that layer
   starts, and sends an alert. Resume from the printer or TDX.

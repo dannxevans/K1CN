@@ -4,15 +4,17 @@ Only what was changed there is kept, in DATA_DIR/alerts.json. Anything not chang
 AI_WARN_AT and AI_SURE_AT, and the page wins where both say something. Changes apply straight away.
 
 Own alerts work on every print, unlike TDX's layer rules, and never send anything to the printer. The case fan's
-settings are kept here too; chamber.py does the work.
+settings and Auto AI Management's are kept here too; chamber.py and overnight.py do the work.
 """
 import copy
 import json
 import logging
 import math
 import os
+import re
 import time
 import uuid
+from zoneinfo import available_timezones
 
 from push import DATA_DIR, num, seconds_left
 
@@ -50,6 +52,10 @@ FAN = {"on": True, "speed_low": 20, "speed_mid": 50, "speed_high": 100,
 FAN_ROWS = {"The fan speed": (("speed_low", "speed_mid", "speed_high"), 10, 100),
             "PLA's temperature": (("pla_low", "pla_mid", "pla", "pla_alert"), 25, 70),
             "PETG's temperature": (("petg_low", "petg_mid", "petg", "petg_alert"), 25, 70)}
+# Auto AI Management: the hours it works between, in time zone `zone` (whoever set them sends theirs; the
+# machine's own until then), and how sure (%) Creality AI must be
+OVERNIGHT = {"on": False, "from": "22:00", "to": "07:00", "sure": 75, "zone": ""}
+OVERNIGHT_SURE = (60, 95)
 MOST = 30                  # own alerts
 CHAMBER_REARM = 3          # degrees the chamber must drop before its alert can go again
 
@@ -91,6 +97,8 @@ class Alerts:
         self.ai_changed = {}
         self.fan = dict(FAN)
         self.fan_changed = {}
+        self.overnight = dict(OVERNIGHT)
+        self.overnight_changed = {}
         self.own = []
         self._load()
         # Where each own alert is with the print that's running
@@ -111,6 +119,7 @@ class Alerts:
                 if k in AI_LIMITS:
                     self.ai_changed[k] = _whole(v, *AI_LIMITS[k], k)
             self._load_fan(saved.get("fan") or {})
+            self._load_overnight(saved.get("overnight") or {})
             for a in (saved.get("own") or [])[:MOST]:
                 self.own.append({"id": str(a["id"]), **_clean(a)})
         except FileNotFoundError:
@@ -126,12 +135,18 @@ class Alerts:
             log.warning("the case fan's saved settings don't fit (%s); using the usual ones", exc)
             self._change_fan({k: v for k, v in saved.items() if k == "on"})
 
+    def _load_overnight(self, saved):
+        try:
+            self._change_overnight(saved)
+        except ValueError as exc:
+            log.warning("Auto AI Management's saved settings don't fit (%s); it's off", exc)
+
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"alerts": self.changed, "ai": self.ai_changed, "fan": self.fan_changed,
-                       "own": self.own}, f, indent=2)
+                       "overnight": self.overnight_changed, "own": self.own}, f, indent=2)
         os.replace(tmp, self.path)
 
     # ----------------------------------------------------- what the notifier asks -----
@@ -151,7 +166,7 @@ class Alerts:
     def listing(self):
         return {"alerts": [{"id": i, "name": name, "group": group, "on": self.on(i), "urgent": self.urgent(i)}
                            for i, (name, group, _, _) in BUILT_IN.items()],
-                "ai": self.ai, "fan": self.fan, "own": self.own,
+                "ai": self.ai, "fan": self.fan, "overnight": self.overnight, "own": self.own,
                 "kinds": [{"id": k, "label": label, "unit": unit, "min": low, "max": high, "value": value}
                           for k, (label, unit, low, high, value) in KINDS.items()]}
 
@@ -164,6 +179,9 @@ class Alerts:
     def change_fan(self, body):
         self.apply({"fan": body})
 
+    def change_overnight(self, body):
+        self.apply({"overnight": body})
+
     def put_own(self, body):
         self.apply({"own": [body]})
 
@@ -173,16 +191,16 @@ class Alerts:
     def apply(self, body):
         """Saves any number of changes at once, or none of them if one is refused:
         {"alerts": [{id, on?, urgent?}], "ai": {warn?, sure?, times?, minutes?},
-         "fan": {any of FAN}, "own": [{id?, kind, value, name, urgent, on}],
+         "fan": {any of FAN}, "overnight": {any of OVERNIGHT}, "own": [{id?, kind, value, name, urgent, on}],
          "remove": [id]}. "own" adds an alert, or changes the one with that id; anything not mentioned stays as it is."""
         parts = {k: body.get(k) or [] for k in ("alerts", "own", "remove")}
-        ai = body.get("ai") or {}
-        fan = body.get("fan") or {}
-        if not isinstance(ai, dict) or not isinstance(fan, dict) or not all(isinstance(v, list) for v in parts.values()) \
+        ai, fan, overnight = (body.get(k) or {} for k in ("ai", "fan", "overnight"))
+        if not all(isinstance(v, dict) for v in (ai, fan, overnight)) \
+                or not all(isinstance(v, list) for v in parts.values()) \
                 or not all(isinstance(a, dict) for a in parts["alerts"] + parts["own"]):
             raise ValueError("That isn't a list of changes.")
-        before = copy.deepcopy((self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed, self.own,
-                                self.waiting, self.sent))
+        before = copy.deepcopy((self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed,
+                                self.overnight, self.overnight_changed, self.own, self.waiting, self.sent))
         try:
             for change in parts["alerts"]:
                 self._change(change)
@@ -190,6 +208,8 @@ class Alerts:
                 self._change_ai(ai)
             if fan:
                 self._change_fan(fan)
+            if overnight:
+                self._change_overnight(overnight)
             for i in parts["remove"]:
                 self.own = [a for a in self.own if a["id"] != i]
                 self._forget(i)
@@ -205,10 +225,11 @@ class Alerts:
             except OSError as exc:
                 raise ValueError(f"The notifier couldn't save that: {exc.strerror}.")
         except ValueError:
-            (self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed, self.own,
-             self.waiting, self.sent) = before
+            (self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed,
+             self.overnight, self.overnight_changed, self.own, self.waiting, self.sent) = before
             raise
-        log.info("alerts changed: %s", {k: v for k, v in {**parts, "ai": ai, "fan": fan}.items() if v})
+        log.info("alerts changed: %s", {k: v for k, v in {**parts, "ai": ai, "fan": fan,
+                                                   "overnight": overnight}.items() if v})
 
     def _change(self, body):
         i = body.get("id")
@@ -235,6 +256,22 @@ class Alerts:
                 raise ValueError(f"{name}s must each be higher than the one before.")
         self.fan = fan
         self.fan_changed.update(change)
+
+    def _change_overnight(self, body):
+        change = {"on": _flag(body["on"])} if "on" in body else {}
+        for k in ("from", "to"):
+            if k in body:
+                if not isinstance(body[k], str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", body[k]):
+                    raise ValueError("The hours are times such as 22:00.")
+                change[k] = body[k]
+        if "sure" in body:
+            change["sure"] = _whole(body["sure"], *OVERNIGHT_SURE, "The AI's certainty")
+        if body.get("zone"):
+            if not isinstance(body["zone"], str) or body["zone"] not in available_timezones():
+                raise ValueError("The notifier doesn't know that time zone.")
+            change["zone"] = body["zone"]
+        self.overnight = {**self.overnight, **change}
+        self.overnight_changed = {**self.overnight_changed, **change}
 
     def _put_own(self, body):
         alert, i = _clean(body), body.get("id")

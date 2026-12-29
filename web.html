@@ -224,7 +224,10 @@ const toggle = (label, on, set) => el("button", { type: "button", className: "sw
 const urgent = (label, on, set) => el("button", { type: "button", className: "chip", "aria-pressed": String(on),
   "aria-label": "Urgent: " + label, id: "urgent " + label, onclick: () => set(!on) }, el("span", {}, "Urgent"));
 
-// A number that's saved as soon as it's changed. `part` is "ai" or "fan", and `row` the numbers that go up together:
+// The hours are in the time zone of whoever sets them
+const zone = () => ({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+
+// A number that's saved as soon as it's changed. `part` is "ai", "fan" or "overnight", and `row` the numbers that go up together:
 // if one is refused they stay as typed, in red, and go together once the next one is changed.
 function number(part, row, key, label) {
   return el("input", { type: "number", inputMode: "numeric", id: part + " " + key, "aria-label": label,
@@ -234,7 +237,7 @@ function number(part, row, key, label) {
       else typed[e.target.id] = e.target.value;
       const mine = row.filter(k => (part + " " + k) in typed);
       try {
-        if (mine.length) now = await call("alerts/" + part, Object.fromEntries(mine.map(k => [k, typed[part + " " + k]])));
+        if (mine.length) now = await call("alerts/" + part, { ...(part === "overnight" && zone()), ...Object.fromEntries(mine.map(k => [k, typed[part + " " + k]])) });
         mine.forEach(k => delete typed[part + " " + k]);
       } catch (err) { say(err.message); }
       for (const input of $("page").querySelectorAll("input[type=number][id]")) {      // not drawn afresh: the next one may be half typed
@@ -257,6 +260,23 @@ function aiLimits() {
     el("span", {}, "First at", number("ai", scores, "warn", "First alert, percent"), "%"),
     el("span", {}, "Seen", number("ai", ["times"], "times", "Times"), "times in", number("ai", ["minutes"], "minutes", "Minutes"), "min"),
     el("span", {}, "Stronger at", number("ai", scores, "sure", "Stronger alert, percent"), "%"))];
+}
+
+// Saved without drawing afresh, as the minutes may still be to come
+const hour = (key, label) => el("input", { type: "time", required: true, id: "overnight " + key, "aria-label": label, value: now.overnight[key],
+  onchange: async e => {
+    if (!e.target.value) return;
+    try { now = await call("alerts/overnight", { ...zone(), [key]: e.target.value }); }
+    catch (err) { say(err.message); e.target.value = now.overnight[key]; }
+  },
+  onblur: e => { e.target.value = now.overnight[key]; } });
+
+function overnight() {
+  return [el("div", { className: "title" }, el("h2", {}, "Auto AI Management"),
+      toggle("Auto AI Management", now.overnight.on, v => change("alerts/overnight", { ...zone(), on: v }))),
+    el("div", { className: "row limits" },
+      el("span", {}, "From", hour("from", "From")), el("span", {}, "to", hour("to", "To")),
+      el("span", {}, "Stop the print at", number("overnight", ["sure"], "sure", "Stop the print at, percent"), "%"))];
 }
 
 function fan() {
@@ -436,7 +456,7 @@ function draw() {
   $("page").replaceChildren(
     card(el("div", { className: "title" }, el("h2", {}, "Alerts")), el("h3", {}, "Prints"), ...builtIn("print"),
       el("h3", {}, "Creality AI"), ...builtIn("ai"), el("h3", {}, "Early warning"), ...builtIn("early"), ...aiLimits()),
-    el("div", { className: "side" }, heatCard, card(...fan()), card(...own())));
+    el("div", { className: "side" }, heatCard, card(...fan()), card(...overnight()), card(...own())));
   if (focus) $(focus)?.focus();
 }
 
@@ -446,7 +466,7 @@ $("test").addEventListener("click", async e => {
   e.target.disabled = false;
 });
 
-const settings = a => JSON.stringify([a.alerts, a.ai, a.fan, a.own]);
+const settings = a => JSON.stringify([a.alerts, a.ai, a.fan, a.overnight, a.own]);
 async function refresh() {
   const before = sent;
   try {

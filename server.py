@@ -7,15 +7,18 @@ GET  /health
 GET  /rules         the running print's layer rules        } only for an iPhone registered here,
 POST /rules         {file, kind, layer, until?, percent?}  } named by its push token in the
 POST /rules/remove  {id}                                   } X-TDX-Device header
+GET  /overnight     what Auto AI Management does with the running print   } the same iPhones only
+POST /overnight     {file, choice: default, off or stop}                       }
 GET  /              the alerts page (web.html)
 GET  /thermals      the temperatures and the last ten minutes of them, for that page
 GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and,
-POST /alerts        {id, on?, urgent?}                     } on the printer, only the case fan's speed, so they
-POST /alerts/ai     {warn?, sure?, times?, minutes?}       } need no registration, only JSON from the page itself:
-POST /alerts/fan    {any of FAN in alerts.py}              } other websites can't reach them through a browser.
+POST /alerts        {id, on?, urgent?}                     } on the printer, only the case fan's speed and whether a
+POST /alerts/ai     {warn?, sure?, times?, minutes?}       } print the AI is sure has failed is stopped, so they need no
+POST /alerts/fan    {any of FAN in alerts.py}              } registration, only JSON from the page itself: other
+POST /alerts/overnight {any of OVERNIGHT in alerts.py}     } websites can't reach them through a browser.
 POST /alerts/own    {id?, kind, value, name, urgent, on}   }
 POST /alerts/remove {id}                                   }
-POST /alerts/save   {alerts?, ai?, fan?, own?, remove?}    } TDX's Save: every change at once, or none
+POST /alerts/save   {alerts?, ai?, fan?, overnight?, own?, remove?} } TDX's Save: every change at once, or none
 POST /alerts/test                                          }
 Errors come back as {"error": "..."} so TDX can show them.
 """
@@ -68,7 +71,8 @@ def make_app(push, printer_name, watcher=None):
     devices = push.devices
 
     def registered(request):
-        """Layer rules can pause the print, so only an iPhone that registered for alerts may set them."""
+        """Layer rules can pause the print and the overnight choice can stop it, so only an iPhone that
+        registered for alerts may set them."""
         token = request.headers.get("X-TDX-Device", "").lower()
         if not token or token not in devices.all:
             raise web.HTTPForbidden(text=json.dumps({"error": "This iPhone isn't registered with the notifier: "
@@ -99,6 +103,22 @@ def make_app(push, printer_name, watcher=None):
         watcher.rules.remove(str(body.get("id", "")))
         d, job = watcher.status()
         return web.json_response(watcher.rules.listing(d, job))
+
+    def overnight_now():
+        return web.json_response(watcher.overnight.listing(*watcher.status(), watcher.alerts.overnight))
+
+    async def get_overnight(request):
+        registered(request)
+        return overnight_now()
+
+    async def set_overnight(request):
+        registered(request)
+        body = await _body(request)
+        try:
+            watcher.overnight.choose(body, *watcher.status())
+        except ValueError as exc:
+            return _error(400, str(exc))
+        return overnight_now()
 
     async def register(request):
         body = await _body(request)
@@ -196,10 +216,12 @@ def make_app(push, printer_name, watcher=None):
     app.add_routes([web.post("/register", register), web.post("/unregister", unregister),
                     web.post("/test", test), web.get("/health", health),
                     web.get("/rules", rules), web.post("/rules", add_rule), web.post("/rules/remove", remove_rule),
+                    web.get("/overnight", get_overnight), web.post("/overnight", set_overnight),
                     web.get("/", page), web.get("/alerts", get_alerts), web.get("/thermals", get_thermals),
                     web.post("/alerts", changes(lambda a, body: a.change(body))),
                     web.post("/alerts/ai", changes(lambda a, body: a.change_ai(body))),
                     web.post("/alerts/fan", changes(lambda a, body: a.change_fan(body))),
+                    web.post("/alerts/overnight", changes(lambda a, body: a.change_overnight(body))),
                     web.post("/alerts/own", changes(lambda a, body: a.put_own(body))),
                     web.post("/alerts/remove", changes(lambda a, body: a.remove_own(body.get("id")))),
                     web.post("/alerts/save", changes(lambda a, body: a.apply(body))),
