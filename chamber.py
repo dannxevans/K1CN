@@ -171,7 +171,8 @@ class Fan:
             log.info("the print is over: case fan off")
         self._set(left=True, since=now)
 
-    async def on_status(self, d, job, send, notify, name, printer, settings, now=None):
+    async def on_status(self, d, job, send, notify, name, printer, settings, now=None, cooling=False):
+        """Sets the fan with each status while printing, and in a pause that's `cooling` down (see pauses.py)."""
         now = time.time() if now is None else now
         if job in ("printing", "paused"):
             await self._material(d, now)
@@ -179,11 +180,12 @@ class Fan:
             if self.at["job"]:
                 self._set(**self.NEW)             # switched back on, it takes the fan over again
             return
-        if job == "paused":
+        cooling = cooling and job == "paused"
+        if job in ("paused", "processing") and not cooling:
             self.paused = True
         if job in ("completed", "stopped"):
             await self._over(d, send, now)
-        if job != "printing":
+        if job != "printing" and not cooling:
             return
         key = print_key(d)
         if key != self.at["job"]:
@@ -220,7 +222,7 @@ class Fan:
         if at["alerted"] and chamber <= at["alerted"] - REARM:
             self._set(alerted=0)
         hot = settings[which + "_alert"]
-        if chamber >= hot and not at["alerted"] and (at["left"] or at["seen"]) and now - at["since"] >= SETTLE_SECS:
+        if job == "printing" and chamber >= hot and not at["alerted"] and (at["left"] or at["seen"]) and now - at["since"] >= SETTLE_SECS:
             self._set(alerted=hot)
             fan_is = "with the case fan on full" if fan >= FULL else \
                      f"and the case fan is at {round(fan)} %" if fan > SAME else "and the case fan is off"

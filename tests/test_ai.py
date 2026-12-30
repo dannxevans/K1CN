@@ -1,5 +1,6 @@
 """Creality AI: its codes in the status, and early warnings from its log, with the scores from the print that
 failed on 17 December 2026."""
+import asyncio
 import os
 import sys
 
@@ -65,7 +66,26 @@ def watcher(monkeypatch, tmp_path):
     monkeypatch.setattr(notifier, "PUSH", None)
     w = notifier.Watcher()
     w.rules = notifier.layer_rules.Rules(str(tmp_path / "rules.json"))
+    monkeypatch.setattr(notifier.pauses, "LOOK_SECS", 0)
+    w.pauses.printer = FilePause()
     return w, sent
+
+
+class FilePause:
+    """A printer whose log and file say the file paused the print."""
+
+    def end_of_log(self):
+        return "[INFO] 2026-12-30 02:54:17,546 [root] [virtual_sdcard:work_handler:460] " \
+               "Exiting SD card print (position 100)\n"
+
+    def file_pauses(self, file, position):
+        return True
+
+
+async def looked(w):
+    """Waits for whatever is finding out why the print paused."""
+    while w.pauses.tasks:
+        await asyncio.gather(*w.pauses.tasks)
 
 
 async def test_ai_pause_sends_one_alert_saying_why(monkeypatch, tmp_path):
@@ -92,6 +112,7 @@ async def test_a_colour_change_pause_still_says_swap_filament(monkeypatch, tmp_p
     w, sent = watcher(monkeypatch, tmp_path)
     await w.handle(frame(1))
     await w.handle(frame(5))
+    await looked(w)
     assert sent[0][0] == "K1C paused: swap filament"
 
 
@@ -143,6 +164,7 @@ async def test_watcher_sends_early_warnings_only_while_printing(monkeypatch, tmp
     assert sent[-1][0] == "K1C: Creality AI suspects a problem"
     assert "62 %" in sent[-1][1] and "layer 380 of 580" in sent[-1][1]
     await w.handle(frame(5))
+    await looked(w)
     await w.ai_scores([0.9])
     assert len(sent) == 2          # the pause alert, and no early warning while paused
 

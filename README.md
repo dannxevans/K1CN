@@ -64,7 +64,7 @@ The image is built by GitHub Actions and published as
 
 ## Test
 Start any print and press **Pause** on the printer screen: you should get
-"K1C paused: swap filament". With `LOG_FRAMES=1` the log shows every status
+"K1C paused". With `LOG_FRAMES=1` the log shows every status
 change the printer reports. Once it works, set `LOG_FRAMES=0` and Compose Up again.
 
 ## Alerts page
@@ -75,8 +75,8 @@ sure Creality AI must be, and add alerts of your own: progress, layer, time left
 a long pause, chamber temperature, bed cooled after a print. Changes apply at once and are kept in `alerts.json`
 in the data folder. What is changed there wins over `NOTIFY_ON`, `AI_WATCH`,
 `AI_WARN_AT` and `AI_SURE_AT` below; the rest still follows them. The page has no
-login, so don't open the port to the internet. The case fan's settings and
-Auto AI Management are the only ones there that change anything on the printer. TDX has the same settings under
+login, so don't open the port to the internet. The case fan's settings, Auto AI Management and Paused prints are the only
+ones there that change anything on the printer. TDX has the same settings under
 Settings > Notifications.
 
 ## Settings (.env)
@@ -131,6 +131,22 @@ how sure the AI must be are the same for every print, and the next print goes ba
 warnings off too, but Creality AI's own checks have to be on.
 
 The hours are in the time zone of the browser or iPhone that last set them.
+
+## Paused prints
+Two switches, on the alerts page and in TDX. Both are off until you turn them on.
+
+**Resume after a sensor blip**: the K1C pauses the moment its filament sensor loses the filament, even for a few
+milliseconds. When a print pauses, the notifier reads the end of the printer's log. If the sensor lost the filament and
+had it back within a second, it waits 10 seconds, checks again and presses Resume, then sends one quiet alert. The print
+stays paused if the filament really ran out, if you, the print file, a layer rule or Creality AI paused it, if it's the
+third blip in 10 minutes, or if the log can't be read.
+
+**Nozzle and fan off after 15 min**: once a print has waited that long, whatever paused it, the nozzle heater and
+part fan are turned off and an urgent alert says so. The bed stays on so the print doesn't come loose, and the case fan
+goes on following the chamber if its switch is on. Changing the filament or the nozzle's temperature starts the 15
+minutes again. Resume heats the nozzle back up, and the part fan goes back to its earlier speed.
+
+"K1C paused: swap filament" is sent only when the print file itself asked for the pause.
 
 ## Case fan
 While PLA or PETG prints, the notifier sets the case fan's speed by how warm the chamber is, and sends an alert if

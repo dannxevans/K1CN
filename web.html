@@ -279,6 +279,13 @@ function overnight() {
       el("span", {}, "Stop the print at", number("overnight", ["sure"], "sure", "Stop the print at, percent"), "%"))];
 }
 
+function pauses() {
+  return [el("div", { className: "title" }, el("h2", {}, "Paused prints")),
+    ...[["resume", "Resume after a sensor blip"], ["cool", "Nozzle and fan off after 15 min"]].map(([key, label]) =>
+      el("div", { className: "row" }, el("div", { className: "name" }, label),
+        toggle(label, now.pauses[key], v => change("alerts/pauses", { [key]: v }))))];
+}
+
 function fan() {
   const names = ["Low", "Medium", "High", "Alert"];
   const row = (label, ...keys) => el("tr", {}, el("th", { scope: "row" }, label),
@@ -456,7 +463,7 @@ function draw() {
   $("page").replaceChildren(
     card(el("div", { className: "title" }, el("h2", {}, "Alerts")), el("h3", {}, "Prints"), ...builtIn("print"),
       el("h3", {}, "Creality AI"), ...builtIn("ai"), el("h3", {}, "Early warning"), ...builtIn("early"), ...aiLimits()),
-    el("div", { className: "side" }, heatCard, card(...fan()), card(...overnight()), card(...own())));
+    el("div", { className: "side" }, heatCard, card(...fan()), card(...overnight()), card(...pauses()), card(...own())));
   if (focus) $(focus)?.focus();
 }
 
@@ -466,7 +473,7 @@ $("test").addEventListener("click", async e => {
   e.target.disabled = false;
 });
 
-const settings = a => JSON.stringify([a.alerts, a.ai, a.fan, a.overnight, a.own]);
+const settings = a => JSON.stringify([a.alerts, a.ai, a.fan, a.overnight, a.pauses, a.own]);
 async function refresh() {
   const before = sent;
   try {

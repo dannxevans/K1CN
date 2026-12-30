@@ -23,6 +23,7 @@ import ai
 import alerts
 import chamber
 import overnight
+import pauses
 import push as apple
 import rules as layer_rules
 import server
@@ -146,6 +147,7 @@ def job_state(d):
 # A print that runs out pauses within this many seconds of its sensor emptying. One that empties later than this into
 # a pause had its filament taken out, for a colour change.
 RUNOUT_PAUSE_SECS = 10
+RUNOUT_BLIP_SECS = 2        # with resuming after a blip on, filament that's back this soon hasn't run out
 
 
 def runout(d):
@@ -214,6 +216,8 @@ class Watcher:
         self.thermals = thermals.Thermals(PRINTER_HOST)
         self.ai_warnings = ai.Warnings()
         self.overnight = overnight.Overnight()
+        self.pauses = pauses.Pauses(PRINTER_HOST)
+        self.cooldown = pauses.CoolDown()
         self.resumes = 0          # times this has seen a paused print carry on
 
     async def alert(self, which, title, message, priority, tags):
@@ -253,12 +257,15 @@ class Watcher:
                 if ended == "completed":
                     d["printProgress"] = 100
             self.job = {}
+        carried_on = self.pauses.is_ours(d)      # before anything here waits, as that ends when its alert is sent
         self.watch_swap(d, now)
         if PUSH:
             await PUSH.activity(d, now, job_name(d), self.swapping)
         await self.rules.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME)
         await self.alerts.on_status(d, now, notify, job_name(d), PRINTER_NAME)
-        await self.fan.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME, self.alerts.fan)
+        await self.cooldown.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME, self.alerts.pauses["cool"])
+        await self.fan.on_status(d, now, self.send, notify, job_name(d), PRINTER_NAME, self.alerts.fan,
+                                 cooling=self.cooldown.cooling)
         self.overnight.on_status(d, now)
         if self.last is None:          # first status after (re)connecting: baseline only
             self.last = now
@@ -273,8 +280,10 @@ class Watcher:
         # Filament runout (sensor), sent once per runout; not for filament taken out during a pause
         if runout(d) and not self.runout_sent and not self.swapping:
             self.runout_sent = True
-            await self.alert("runout", f"{PRINTER_NAME}: filament ran out",
-                             f"{name} paused at {layer or 'current layer'}. Load filament and resume.", 5, "warning")
+            if self.alerts.pauses["resume"]:
+                self.pauses.start(self.ran_out(name, layer))
+            else:
+                await self.ran_out(name, layer, 0)
         elif not runout(d):
             self.runout_sent = False
 
@@ -284,9 +293,10 @@ class Watcher:
             self.err_sent = code
             await self.ai_code(code, name, layer)
             if not ai.kind(code) and not (code == NO_FILAMENT and self.swapping):
-                await self.alert("error", f"{PRINTER_NAME}: error {int(code)}",
-                                 f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
-                                 5, "rotating_light")
+                if self.alerts.pauses["resume"] and code in pauses.SENSOR_ERRORS:
+                    self.pauses.start(self.error(code, name, layer, RUNOUT_BLIP_SECS))
+                else:
+                    await self.error(code, name, layer)
         elif not code:
             self.err_sent = 0
 
@@ -302,11 +312,12 @@ class Watcher:
             await notify(f"{PRINTER_NAME} paused at layer {ruled}",
                          f"{name} paused at layer {ruled}, as you asked. Resume on the printer or in TDX.",
                          5, "pause_button")
-        elif now == "paused" and not runout(d) and ai.kind(code) != ai.PAUSE:
-            await self.alert("paused", f"{PRINTER_NAME} paused: swap filament",
-                             f"{name} paused at {layer or 'the colour change'}. "
-                             f"Swap filament on the printer screen, then resume.",
-                             5, "pause_button,art")
+        elif now == "paused" and ai.kind(code) != ai.PAUSE and (not runout(d) or self.alerts.pauses["resume"]):
+            self.pauses.start(self.pauses.look(
+                self.status, self.send, lambda title, message, tags: self.alert("paused", title, message, 5, tags),
+                notify, lambda: self.alerts.pauses, name, PRINTER_NAME))
+        elif resumed and carried_on:
+            pass
         elif resumed:
             await self.alert("resumed", f"{PRINTER_NAME} resumed", f"{name} {left}".strip(), 2, "arrow_forward")
         elif now == "printing" and prev in ("idle", "processing", "completed", "stopped"):
@@ -316,6 +327,23 @@ class Watcher:
         elif now == "stopped" and prev in ("printing", "paused") and not self.overnight.is_ours(d):
             await self.alert("stopped", f"{PRINTER_NAME}: print stopped",
                              f"{name} was stopped at {layer or 'an unknown layer'}.", 4, "stop_sign")
+
+    async def ran_out(self, name, layer, wait=RUNOUT_BLIP_SECS):
+        """The runout alert, unless the filament is back within `wait` seconds."""
+        await asyncio.sleep(wait)
+        if runout(self.data) and not self.swapping:
+            await self.alert("runout", f"{PRINTER_NAME}: filament ran out",
+                             f"{name} paused at {layer or 'current layer'}. Load filament and resume.", 5, "warning")
+
+    async def error(self, code, name, layer, wait=0):
+        """The alert for a printer error. With a `wait` it's one the sensor causes, and a pause explains that itself."""
+        if wait:
+            await asyncio.sleep(wait)
+            if job_state(self.data) == "paused" or error_code(self.data) != code:
+                return
+        await self.alert("error", f"{PRINTER_NAME}: error {int(code)}",
+                         f"{name} {('at ' + layer) if layer else ''}. Check the printer screen.".strip(),
+                         5, "rotating_light")
 
     def watch_swap(self, d, now):
         """Works out whether an empty sensor is a colour change rather than a runout."""

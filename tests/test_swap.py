@@ -1,7 +1,7 @@
 """Filament taken out at a pause is a colour change; a sensor that empties by itself is a runout."""
 import pytest
 
-from test_ai import apple, frame, notifier, watcher
+from test_ai import apple, frame, looked, notifier, watcher
 
 
 @pytest.fixture
@@ -21,6 +21,7 @@ async def test_filament_taken_out_at_a_pause_is_not_a_runout(monkeypatch, tmp_pa
     w, sent = watcher(monkeypatch, tmp_path)
     await w.handle(frame(1, materialDetector1=0))
     await w.handle(frame(5))
+    await looked(w)
     clock.now += 60
     await w.handle({"materialDetector1": 1})
     await w.handle({"nozzleTemp": 240})
@@ -61,6 +62,7 @@ async def test_resumed_with_no_filament_is_a_runout(monkeypatch, tmp_path, clock
     w, sent = watcher(monkeypatch, tmp_path)
     await w.handle(frame(1, materialDetector1=0))
     await w.handle(frame(5))
+    await looked(w)
     clock.now += 60
     await w.handle({"materialDetector1": 1})
     await w.handle({"state": 1})
@@ -80,6 +82,7 @@ async def test_colour_change_with_the_printers_no_filament_error(monkeypatch, tm
     w.rules.rules, w.rules.file = [{"id": "a", "kind": "notify", "layer": 500, "state": "waiting"}], frame()["printFileName"]
     await w.handle(frame(1, materialDetector1=0))
     await w.handle(frame(5))
+    await looked(w)
     clock.now += 55
     await w.handle({"materialDetector1": 1})
     clock.now += 1
@@ -98,6 +101,7 @@ async def test_another_error_during_a_swap_still_alerts(monkeypatch, tmp_path, c
     w, sent = watcher(monkeypatch, tmp_path)
     await w.handle(frame(1, materialDetector1=0))
     await w.handle(frame(5))
+    await looked(w)
     clock.now += 60
     await w.handle({"materialDetector1": 1})
     await w.handle({"err": {"errcode": 2564, "key": 2564}})

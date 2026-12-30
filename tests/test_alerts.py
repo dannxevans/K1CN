@@ -4,7 +4,7 @@ import json
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from test_ai import Sent, frame, watcher
+from test_ai import Sent, frame, looked, watcher
 
 import alerts
 import notifier
@@ -55,6 +55,7 @@ async def test_urgent_changes_only_what_the_page_says(monkeypatch, tmp_path):
     assert sent[-1][2] == 3
     w.alerts.change({"id": "paused", "urgent": False})
     await w.handle(frame(5))
+    await looked(w)
     assert sent[-1][0] == "K1C paused: swap filament" and sent[-1][2] == 3
 
 

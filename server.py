@@ -12,13 +12,14 @@ POST /overnight     {file, choice: default, off or stop}                       }
 GET  /              the alerts page (web.html)
 GET  /thermals      the temperatures and the last ten minutes of them, for that page
 GET  /alerts        every alert and its settings           } for that page and TDX. They change which alerts are sent and,
-POST /alerts        {id, on?, urgent?}                     } on the printer, only the case fan's speed and whether a
-POST /alerts/ai     {warn?, sure?, times?, minutes?}       } print the AI is sure has failed is stopped, so they need no
-POST /alerts/fan    {any of FAN in alerts.py}              } registration, only JSON from the page itself: other
-POST /alerts/overnight {any of OVERNIGHT in alerts.py}     } websites can't reach them through a browser.
-POST /alerts/own    {id?, kind, value, name, urgent, on}   }
+POST /alerts        {id, on?, urgent?}                     } on the printer, only the case fan, whether a print the AI
+POST /alerts/ai     {warn?, sure?, times?, minutes?}       } is sure has failed is stopped, and what's done about a
+POST /alerts/fan    {any of FAN in alerts.py}              } paused print (carry on after a sensor blip, or turn the
+POST /alerts/overnight {any of OVERNIGHT in alerts.py}     } nozzle and part fan off), so they need no registration,
+POST /alerts/pauses {any of PAUSES in alerts.py}           } only JSON from the page itself: other websites can't
+POST /alerts/own    {id?, kind, value, name, urgent, on}   } reach them through a browser.
 POST /alerts/remove {id}                                   }
-POST /alerts/save   {alerts?, ai?, fan?, overnight?, own?, remove?} } TDX's Save: every change at once, or none
+POST /alerts/save   {alerts?, ai?, fan?, overnight?, pauses?, own?, remove?} } TDX's Save: every change at once, or none
 POST /alerts/test                                          }
 Errors come back as {"error": "..."} so TDX can show them.
 """
@@ -222,6 +223,7 @@ def make_app(push, printer_name, watcher=None):
                     web.post("/alerts/ai", changes(lambda a, body: a.change_ai(body))),
                     web.post("/alerts/fan", changes(lambda a, body: a.change_fan(body))),
                     web.post("/alerts/overnight", changes(lambda a, body: a.change_overnight(body))),
+                    web.post("/alerts/pauses", changes(lambda a, body: a.change_pauses(body))),
                     web.post("/alerts/own", changes(lambda a, body: a.put_own(body))),
                     web.post("/alerts/remove", changes(lambda a, body: a.remove_own(body.get("id")))),
                     web.post("/alerts/save", changes(lambda a, body: a.apply(body))),

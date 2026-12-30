@@ -4,7 +4,8 @@ Only what was changed there is kept, in DATA_DIR/alerts.json. Anything not chang
 AI_WARN_AT and AI_SURE_AT, and the page wins where both say something. Changes apply straight away.
 
 Own alerts work on every print, unlike TDX's layer rules, and never send anything to the printer. The case fan's
-settings and Auto AI Management's are kept here too; chamber.py and overnight.py do the work.
+settings, Auto AI Management's and those for a paused print are kept here too; chamber.py, overnight.py and pauses.py do
+the work.
 """
 import copy
 import json
@@ -56,6 +57,9 @@ FAN_ROWS = {"The fan speed": (("speed_low", "speed_mid", "speed_high"), 10, 100)
 # machine's own until then), and how sure (%) Creality AI must be
 OVERNIGHT = {"on": False, "from": "22:00", "to": "07:00", "sure": 75, "zone": ""}
 OVERNIGHT_SURE = (60, 95)
+
+# A paused print: resuming it after a sensor blip, and turning the nozzle and fans off when it's left (see pauses.py)
+PAUSES = {"resume": False, "cool": False}
 MOST = 30                  # own alerts
 CHAMBER_REARM = 3          # degrees the chamber must drop before its alert can go again
 
@@ -99,6 +103,7 @@ class Alerts:
         self.fan_changed = {}
         self.overnight = dict(OVERNIGHT)
         self.overnight_changed = {}
+        self.pauses = dict(PAUSES)
         self.own = []
         self._load()
         # Where each own alert is with the print that's running
@@ -120,6 +125,7 @@ class Alerts:
                     self.ai_changed[k] = _whole(v, *AI_LIMITS[k], k)
             self._load_fan(saved.get("fan") or {})
             self._load_overnight(saved.get("overnight") or {})
+            self._load_pauses(saved.get("pauses") or {})
             for a in (saved.get("own") or [])[:MOST]:
                 self.own.append({"id": str(a["id"]), **_clean(a)})
         except FileNotFoundError:
@@ -141,12 +147,18 @@ class Alerts:
         except ValueError as exc:
             log.warning("Auto AI Management's saved settings don't fit (%s); it's off", exc)
 
+    def _load_pauses(self, saved):
+        try:
+            self._change_pauses(saved)
+        except ValueError as exc:
+            log.warning("the saved settings for paused prints don't fit (%s); they're off", exc)
+
     def save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"alerts": self.changed, "ai": self.ai_changed, "fan": self.fan_changed,
-                       "overnight": self.overnight_changed, "own": self.own}, f, indent=2)
+                       "overnight": self.overnight_changed, "pauses": self.pauses, "own": self.own}, f, indent=2)
         os.replace(tmp, self.path)
 
     # ----------------------------------------------------- what the notifier asks -----
@@ -166,7 +178,8 @@ class Alerts:
     def listing(self):
         return {"alerts": [{"id": i, "name": name, "group": group, "on": self.on(i), "urgent": self.urgent(i)}
                            for i, (name, group, _, _) in BUILT_IN.items()],
-                "ai": self.ai, "fan": self.fan, "overnight": self.overnight, "own": self.own,
+                "ai": self.ai, "fan": self.fan, "overnight": self.overnight, "pauses": self.pauses,
+                "own": self.own,
                 "kinds": [{"id": k, "label": label, "unit": unit, "min": low, "max": high, "value": value}
                           for k, (label, unit, low, high, value) in KINDS.items()]}
 
@@ -182,6 +195,9 @@ class Alerts:
     def change_overnight(self, body):
         self.apply({"overnight": body})
 
+    def change_pauses(self, body):
+        self.apply({"pauses": body})
+
     def put_own(self, body):
         self.apply({"own": [body]})
 
@@ -191,16 +207,17 @@ class Alerts:
     def apply(self, body):
         """Saves any number of changes at once, or none of them if one is refused:
         {"alerts": [{id, on?, urgent?}], "ai": {warn?, sure?, times?, minutes?},
-         "fan": {any of FAN}, "overnight": {any of OVERNIGHT}, "own": [{id?, kind, value, name, urgent, on}],
+         "fan": {any of FAN}, "overnight": {any of OVERNIGHT}, "pauses": {any of PAUSES},
+         "own": [{id?, kind, value, name, urgent, on}],
          "remove": [id]}. "own" adds an alert, or changes the one with that id; anything not mentioned stays as it is."""
         parts = {k: body.get(k) or [] for k in ("alerts", "own", "remove")}
-        ai, fan, overnight = (body.get(k) or {} for k in ("ai", "fan", "overnight"))
-        if not all(isinstance(v, dict) for v in (ai, fan, overnight)) \
+        ai, fan, overnight, pauses = (body.get(k) or {} for k in ("ai", "fan", "overnight", "pauses"))
+        if not all(isinstance(v, dict) for v in (ai, fan, overnight, pauses)) \
                 or not all(isinstance(v, list) for v in parts.values()) \
                 or not all(isinstance(a, dict) for a in parts["alerts"] + parts["own"]):
             raise ValueError("That isn't a list of changes.")
         before = copy.deepcopy((self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed,
-                                self.overnight, self.overnight_changed, self.own, self.waiting, self.sent))
+                                self.overnight, self.overnight_changed, self.pauses, self.own, self.waiting, self.sent))
         try:
             for change in parts["alerts"]:
                 self._change(change)
@@ -210,6 +227,8 @@ class Alerts:
                 self._change_fan(fan)
             if overnight:
                 self._change_overnight(overnight)
+            if pauses:
+                self._change_pauses(pauses)
             for i in parts["remove"]:
                 self.own = [a for a in self.own if a["id"] != i]
                 self._forget(i)
@@ -226,10 +245,10 @@ class Alerts:
                 raise ValueError(f"The notifier couldn't save that: {exc.strerror}.")
         except ValueError:
             (self.changed, self.ai, self.ai_changed, self.fan, self.fan_changed,
-             self.overnight, self.overnight_changed, self.own, self.waiting, self.sent) = before
+             self.overnight, self.overnight_changed, self.pauses, self.own, self.waiting, self.sent) = before
             raise
         log.info("alerts changed: %s", {k: v for k, v in {**parts, "ai": ai, "fan": fan,
-                                                   "overnight": overnight}.items() if v})
+                                                   "overnight": overnight, "pauses": pauses}.items() if v})
 
     def _change(self, body):
         i = body.get("id")
@@ -256,6 +275,9 @@ class Alerts:
                 raise ValueError(f"{name}s must each be higher than the one before.")
         self.fan = fan
         self.fan_changed.update(change)
+
+    def _change_pauses(self, body):
+        self.pauses = {**self.pauses, **{k: _flag(body[k]) for k in PAUSES if k in body}}
 
     def _change_overnight(self, body):
         change = {"on": _flag(body["on"])} if "on" in body else {}
